@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/qiankunli/hostel/internal/bed/network"
 	"github.com/qiankunli/hostel/internal/bed/tool"
 	"github.com/qiankunli/hostel/protocol"
 )
@@ -115,4 +116,43 @@ func TestPrivateNetworkCrashRecovery(t *testing.T) {
 		assertPolicyConnection(t, c, name, "", address, true)
 		t.Logf("retained Bed %s UID %d changed namespace %s -> %s and gateway %s -> %s; policy update passed", after.ID, after.Status.Subsystems.Privilege.UID, oldNamespace, namespace, before.Status.Subsystems.Network.Isolation.Gateway, after.Status.Subsystems.Network.Isolation.Gateway)
 	})
+}
+
+// +case:id=network_probe_without_admin,desc=`Start a restricted carrier twice with the same beds-root`,expect=`Each daemon serves commands on shared networking without leaving a probe allocation`
+func TestNetworkProbeWithoutAdmin(t *testing.T) {
+	if os.Getenv("HOSTEL_E2E_REQUIRE_NO_NETWORK_ADMIN") != "1" {
+		t.Skip("requires a Linux carrier without NET_ADMIN and SYS_ADMIN")
+	}
+	requireTestBinary(t)
+	root := newBedsRoot(t)
+	for _, boot := range []string{"first", "restart"} {
+		if !t.Run(boot, func(t *testing.T) {
+			c := startTarget(t, targetOptions{bedsRoot: root}).client
+			var status struct {
+				Subsystems struct{ Network network.Status }
+			}
+			response, err := c.json(t.Context(), "GET", "/v1/status", "", nil, &status)
+			if err != nil {
+				t.Fatal(err)
+			}
+			must2xx(t, "network status", response)
+			n := status.Subsystems.Network
+			if n.Isolation.Level != "shared" || n.Egress.Backend != "none" ||
+				n.Isolation.Probe.Stage != "capabilities" || n.Isolation.Probe.Attempted ||
+				!strings.Contains(n.Isolation.Probe.Error, "CAP_NET_ADMIN") || !strings.Contains(n.Isolation.Probe.Error, "CAP_SYS_ADMIN") ||
+				n.Egress.Probe.Stage != "capabilities" || n.Egress.Probe.Attempted || !strings.Contains(n.Egress.Probe.Error, "CAP_NET_ADMIN") {
+				t.Fatalf("unexpected restricted carrier status: %+v", n)
+			}
+			must2xx(t, "create Bed", c.createBed(t, boot))
+			result, response := c.command(t, boot, map[string]any{"command": "printf online", "timeout": 5000})
+			must2xx(t, "run command", response)
+			assertCommandExit(t, result, 0)
+			if result.Stdout != "online" {
+				t.Fatalf("stdout=%q", result.Stdout)
+			}
+			assertNoNetworkRecords(t, root)
+		}) {
+			return
+		}
+	}
 }

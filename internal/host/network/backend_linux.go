@@ -20,7 +20,9 @@ import (
 
 	"github.com/qiankunli/go-stdx/randx"
 	hostel "github.com/qiankunli/hostel/internal"
+	"github.com/qiankunli/hostel/internal/host/facts"
 	hostprivilege "github.com/qiankunli/hostel/internal/host/privilege"
+	"golang.org/x/sys/unix"
 )
 
 type linuxBackend struct {
@@ -61,6 +63,28 @@ func run(ctx context.Context, input, command string, args ...string) ([]byte, er
 	return out, nil
 }
 
+// +why=`Rule out missing capabilities before recording probe ownership: even rollback of an empty allocation needs nft access.`
+func checkNetworkCapabilities(privateNetNS bool) error {
+	process, caps := facts.ReadProcessFacts()
+	if process.StatusReadError != "" {
+		return fmt.Errorf("read effective capabilities: %s", process.StatusReadError)
+	}
+	if process.Capabilities.Effective == "" {
+		return errors.New("CapEff missing from /proc/self/status")
+	}
+	var missing []string
+	if caps&(1<<unix.CAP_NET_ADMIN) == 0 {
+		missing = append(missing, "CAP_NET_ADMIN")
+	}
+	if privateNetNS && caps&(1<<unix.CAP_SYS_ADMIN) == 0 {
+		missing = append(missing, "CAP_SYS_ADMIN")
+	}
+	if len(missing) != 0 {
+		return fmt.Errorf("missing effective capabilities: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 func probeBackendWithStore(ctx context.Context, store *AllocationStore, mtu, publicGID int, ports ...*PortManager) (backend, Probe) {
 	probe := Probe{Stage: "tools", Cause: hostel.CauseCarrier}
 	b := &linuxBackend{publicGID: publicGID, mtu: mtu, store: store, prefix: "hn" + randx.Hex(4), endpoints: make(map[string]*linuxEndpoint)}
@@ -89,6 +113,12 @@ func probeBackendWithStore(ctx context.Context, store *AllocationStore, mtu, pub
 	probe.Stage = "dns"
 	b.resolvers, b.resolverOptions, err = readResolvers()
 	if err != nil {
+		probe.Err = hostel.WrapError(hostel.ErrUnavailable, "network probe "+probe.Stage, probe.Cause, err)
+		probe.Error = probe.Err.Error()
+		return nil, probe
+	}
+	probe.Stage = "capabilities"
+	if err := checkNetworkCapabilities(true); err != nil {
 		probe.Err = hostel.WrapError(hostel.ErrUnavailable, "network probe "+probe.Stage, probe.Cause, err)
 		probe.Error = probe.Err.Error()
 		return nil, probe

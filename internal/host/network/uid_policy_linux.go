@@ -59,6 +59,10 @@ func ProbeUIDPolicy(ctx context.Context, ports *PortManager, stores ...*Allocati
 		b.upstreams, _, err = readResolvers()
 	}
 	if err == nil {
+		probe.Stage = "capabilities"
+		err = checkNetworkCapabilities(false)
+	}
+	if err == nil {
 		probe.Stage, probe.Attempted = "uid_rules", true
 		name := "hu_probe_" + randx.Hex(6)
 		rules := renderUIDPolicy(name, 4294967294, uint32(os.Geteuid()), "127.0.0.1", 53535, Policy{DefaultAction: "deny"})
