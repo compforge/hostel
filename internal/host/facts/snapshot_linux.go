@@ -39,7 +39,7 @@ func osFacts() Snapshot {
 	} else {
 		landlockABI.ReadError = err.Error()
 	}
-	process, effectiveCaps := readProcessFacts()
+	process, effectiveCaps := ReadProcessFacts()
 	f.EffectiveCaps = effectiveCaps
 	f.KernelRelease = kernelRelease()
 	unprivilegedUsernsClone := readObservedInt("/proc/sys/kernel/unprivileged_userns_clone")
@@ -96,7 +96,8 @@ func readObservedString(path string) ObservedString {
 	return ObservedString{Value: &value}
 }
 
-func readProcessFacts() (ProcessFacts, uint64) {
+// ReadProcessFacts reads the current process status and its effective capability mask.
+func ReadProcessFacts() (ProcessFacts, uint64) {
 	facts := ProcessFacts{}
 	data, err := os.ReadFile("/proc/self/status")
 	if err != nil {
