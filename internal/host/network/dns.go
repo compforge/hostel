@@ -3,10 +3,12 @@ package network
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -31,23 +33,8 @@ func newDNSForwarder(address string, upstreams []string) *dnsForwarder {
 	return &dnsForwarder{address: net.JoinHostPort(address, "53"), upstreams: upstreams, slots: make(chan struct{}, 64)}
 }
 func (d *dnsForwarder) Start() error {
-	addr, err := net.ResolveUDPAddr("udp4", d.address)
-	if err != nil {
+	if err := d.bindListeners(); err != nil {
 		return err
-	}
-	d.udp, err = net.ListenUDP("udp4", addr)
-	if err != nil {
-		return fmt.Errorf("network: DNS UDP: %w", err)
-	}
-	d.address = d.udp.LocalAddr().String()
-	if d.ports != nil {
-		d.allocation, d.tcp, err = d.ports.Listen(d.owner, d.address)
-	} else {
-		d.tcp, err = net.Listen("tcp4", d.address)
-	}
-	if err != nil {
-		_ = d.udp.Close()
-		return fmt.Errorf("network: DNS TCP: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stop = cancel
@@ -56,6 +43,57 @@ func (d *dnsForwarder) Start() error {
 	go func() { defer d.wg.Done(); d.serveTCP(ctx) }()
 	return nil
 }
+
+// DNS policy publishes one address for both protocols. Keep TCP bound while
+// acquiring UDP so that a successful candidate is owned continuously.
+func (d *dnsForwarder) bindListeners() error {
+	addr, err := net.ResolveUDPAddr("udp4", d.address)
+	if err != nil {
+		return err
+	}
+	attempts := 1
+	if addr.Port == 0 {
+		const maxCandidates = 16
+		attempts = maxCandidates
+		if d.ports != nil {
+			attempts = min(attempts, d.ports.last-d.ports.first+1)
+		}
+	}
+
+	for range attempts {
+		var tcp net.Listener
+		var allocation *PortAllocation
+		if d.ports != nil {
+			allocation, tcp, err = d.ports.Listen(d.owner, d.address)
+		} else {
+			tcp, err = net.Listen("tcp4", d.address)
+		}
+		if err != nil {
+			return fmt.Errorf("network: DNS TCP: %w", err)
+		}
+		candidate := *addr
+		candidate.Port = tcp.Addr().(*net.TCPAddr).Port
+		var udp *net.UDPConn
+		udp, err = net.ListenUDP("udp4", &candidate)
+		if err == nil {
+			d.tcp, d.udp, d.allocation = tcp, udp, allocation
+			d.address = udp.LocalAddr().String()
+			return nil
+		}
+		if allocation != nil {
+			if releaseErr := allocation.Release(); releaseErr != nil {
+				return fmt.Errorf("network: release DNS TCP: %w", errors.Join(err, releaseErr))
+			}
+		} else {
+			_ = tcp.Close()
+		}
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			break
+		}
+	}
+	return fmt.Errorf("network: DNS UDP: %w", err)
+}
+
 func (d *dnsForwarder) Close() {
 	if d.stop != nil {
 		d.stop()
