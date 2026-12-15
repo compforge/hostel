@@ -234,6 +234,11 @@ Store 复用实例的 S3 bucket、prefix、endpoint、region 与凭据；凭据�
 最终回收 → 停止所有写入 → 同步成功 → 释放和删除本地数据
 ```
 
+快照下载成功后，若 `meta.json` 明确声明的整数 `version` 与当前版本不同，Store 记录 WARN，
+整份跳过快照，替换过期的本地副本，按本次声明创建空 Bed，报告 `source=fresh`、`restored=false`。
+初始化保留远端快照的 generation。下一次正常持久化会以更高的 generation 发布新快照，替换旧快照。
+版本缺失、元数据损坏、同版本卷校验失败和下载错误仍会终止初始化。
+
 恢复时只依据已有 sync 卷契约补全或核对持久卷声明，不把未声明卷一律替换成默认 workspace。
 none 卷按本次声明创建为空目录，可增加、删除或改名。
 省略 volumes 时只从快照补全 sync 卷，临时卷及其 Pillow mounts 必须由创建方声明。

@@ -67,13 +67,17 @@ func (m *Manager) initializeResidentBed(ctx context.Context, init *bedInitializa
 		spec := b.Spec()
 		meta, ok := loadMeta(spec.Dir)
 		if !ok {
-			meta = bedMeta{Version: 1, BedID: b.Name, CreatedAt: now, Sync: spec.StoreKind}
+			meta = bedMeta{BedID: b.Name, CreatedAt: now, Sync: spec.StoreKind}
 		}
 		meta.Sync = spec.StoreKind
-		meta.Version = 2
+		meta.Version = store.ManifestVersion
 		meta.SecurityContext = spec.SecurityContext
 		meta.Volumes = model.PersistentVolumes(spec.Volumes)
 		if staged.Snapshot != nil {
+			if staged.Source == store.StageInFresh {
+				// The first checkpoint must advance past the skipped snapshot.
+				meta.Generation = staged.Snapshot.Generation
+			}
 			meta.SnapshotGeneration = staged.Snapshot.Generation
 			meta.SnapshotBytes = staged.Snapshot.Bytes
 		}

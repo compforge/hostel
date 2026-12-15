@@ -567,9 +567,9 @@ func (m *Manager) persistBed(ctx context.Context, b *managedBed, trigger string)
 		var ok bool
 		meta, ok = loadMeta(b.Spec().Dir)
 		if !ok {
-			meta = bedMeta{Version: 1, BedID: b.Name, CreatedAt: b.Spec().CreatedAt, Sync: b.Spec().StoreKind}
+			meta = bedMeta{BedID: b.Name, CreatedAt: b.Spec().CreatedAt, Sync: b.Spec().StoreKind}
 		}
-		meta.Version = 2
+		meta.Version = store.ManifestVersion
 		meta.SecurityContext = b.Spec().SecurityContext
 		meta.Volumes = model.PersistentVolumes(b.Spec().Volumes)
 		meta.Generation++
