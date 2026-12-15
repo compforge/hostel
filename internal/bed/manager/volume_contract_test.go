@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	model "github.com/qiankunli/hostel/internal/bed"
 )
@@ -45,6 +46,59 @@ func TestManagedVolumeContractSurvivesRestore(t *testing.T) {
 	}
 	if _, err := next.InitializeBed(t.Context(), "volumes", CreateOptions{Volumes: testWorkspaceVolume("none"), Pillows: testWorkspacePillows()}); !errors.Is(err, ErrPathsConflict) {
 		t.Fatalf("conflict=%v", err)
+	}
+}
+
+// +case:id=fresh_bed_on_incompatible_snapshot,desc=`Restore a Bed with an unsupported snapshot version and stale luggage`,expect=`Start empty, run a command and restore its output on the next carrier`
+func TestFreshBedOnIncompatibleSnapshot(t *testing.T) {
+	ctx := t.Context()
+	const name = "workspace-upgrade"
+	st := newFakeStore()
+	st.snaps[name] = []byte("old remote data")
+	st.gens[name] = 7
+	st.metas[name] = []byte(`{"version":1,"sync_paths":["/workspace"]}`)
+	root := t.TempDir()
+	writeLegacyLuggage(t, root, name, 8, 3, time.Now())
+	m := storeTestManager(t, root, st)
+	defer m.Close(ctx)
+	options := CreateOptions{Volumes: testWorkspaceVolume("sync"), Pillows: testWorkspacePillows()}
+	if _, err := m.InitializeBed(ctx, name, options); err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Ensure(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := b.Bed.Status().Store; status.Source != "fresh" || status.Restored {
+		t.Fatalf("unexpected stage-in status: %+v", status)
+	}
+	if _, err := os.Stat(filepath.Join(b.Spec().Dir, "data")); !os.IsNotExist(err) {
+		t.Fatalf("stale luggage survived: %v", err)
+	}
+	if files, err := os.ReadDir(b.Workdir()); err != nil || len(files) != 0 {
+		t.Fatalf("expected empty workspace, got %v, err=%v", files, err)
+	}
+	if got := st.generation(name); got != 7 || st.deletes() != 0 {
+		t.Fatalf("initialization changed remote snapshot: generation=%d deletes=%d", got, st.deletes())
+	}
+	result, err := m.RunForeground(ctx, b, "printf new > data.txt", "", nil, 0, nil)
+	if err != nil || result.Process.ExitCode != 0 {
+		t.Fatalf("command failed: %+v err=%v", result, err)
+	}
+	if ok, err := m.Evict(ctx, name); err != nil || !ok {
+		t.Fatalf("evict: ok=%v err=%v", ok, err)
+	}
+	if got := st.generation(name); got != 8 {
+		t.Fatalf("first persist generation=%d, want 8", got)
+	}
+	next := storeTestManager(t, t.TempDir(), st)
+	defer next.Close(ctx)
+	restored, err := declareTestBed(next, ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(restored.Workdir(), "restored.txt")); err != nil || string(data) != "new" {
+		t.Fatalf("next restore: data=%q err=%v", data, err)
 	}
 }
 

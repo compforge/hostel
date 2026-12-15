@@ -16,10 +16,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/qiankunli/hostel/internal/tracing"
 )
 
 // StageInStep is one externally observable part of preparing a Bed's local
@@ -65,6 +68,9 @@ type StageInResult struct {
 // StageInBedFS prepares a complete local Bed directory. A newer snapshot is
 // restored into a sibling staging directory and atomically published, so a
 // failed restore never replaces usable luggage with a partial tree.
+//
+// +spec=`An unsupported manifest version starts a fresh Bed at the remote generation. No files from the incompatible snapshot or stale luggage are published.`
+// +link=component://docs/volumes.md#同步与恢复流程
 func StageInBedFS(ctx context.Context, backend Store, request StageInRequest) (StageInResult, error) {
 	step := func(value StageInStep) {
 		if request.OnStep != nil {
@@ -109,7 +115,22 @@ func StageInBedFS(ctx context.Context, backend Store, request StageInRequest) (S
 	}
 	if request.Validate != nil {
 		if err := request.Validate(staging); err != nil {
-			return StageInResult{}, fmt.Errorf("validate restored volumes: %w", err)
+			var mismatch *manifestVersionError
+			if !errors.As(err, &mismatch) {
+				return StageInResult{}, fmt.Errorf("validate restored volumes: %w", err)
+			}
+			empty, err := os.MkdirTemp(parent, ".fresh-"+request.BedID+"-")
+			if err != nil {
+				return StageInResult{}, fmt.Errorf("create fresh bed directory: %w", err)
+			}
+			defer os.RemoveAll(empty)
+			if err := publishStagedBed(request.BedDir, empty); err != nil {
+				return StageInResult{}, err
+			}
+			tracing.WarnContext(ctx, "hostel: incompatible snapshot skipped, starting empty bed",
+				"bed", request.BedID, "generation", snapshot.Generation,
+				"version", mismatch.version, "expected_version", ManifestVersion)
+			return StageInResult{Source: StageInFresh, Snapshot: snapshot}, nil
 		}
 	}
 	result.Restored = true

@@ -10,6 +10,17 @@ import (
 	"github.com/qiankunli/hostel/internal/bed"
 )
 
+// ManifestVersion identifies the portable Bed metadata and volume layout.
+const ManifestVersion = 2
+
+type manifestVersionError struct {
+	version int
+}
+
+func (e *manifestVersionError) Error() string {
+	return fmt.Sprintf("unsupported managed volume manifest version %d (expected %d)", e.version, ManifestVersion)
+}
+
 // ReadVolumeContract reads the persistent-volume declarations in a snapshot.
 func ReadVolumeContract(dir string) ([]bed.VolumeSpec, bool, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "meta.json"))
@@ -20,16 +31,23 @@ func ReadVolumeContract(dir string) ([]bed.VolumeSpec, bool, error) {
 		return nil, false, err
 	}
 	var manifest struct {
-		Version int              `json:"version"`
-		Volumes []bed.VolumeSpec `json:"volumes"`
+		Version *int             `json:"version"`
+		Volumes *json.RawMessage `json:"volumes"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return nil, false, err
 	}
-	if manifest.Version != 2 || manifest.Volumes == nil {
+	if manifest.Version != nil && *manifest.Version != ManifestVersion {
+		return nil, false, &manifestVersionError{version: *manifest.Version}
+	}
+	if manifest.Version == nil || manifest.Volumes == nil {
 		return nil, false, fmt.Errorf("invalid managed volume manifest")
 	}
-	volumes, err := bed.NormalizeVolumes(manifest.Volumes)
+	var declared []bed.VolumeSpec
+	if err := json.Unmarshal(*manifest.Volumes, &declared); err != nil {
+		return nil, false, err
+	}
+	volumes, err := bed.NormalizeVolumes(declared)
 	if err != nil {
 		return nil, false, err
 	}
