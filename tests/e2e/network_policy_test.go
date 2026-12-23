@@ -64,7 +64,7 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 	must2xx(t, "create control Bed", c.createBed(t, "policy-b"))
 	c.waitBed(t, "policy-b", func(b bedView) bool { return b.Status.Readiness.Ready }, "control Bed ready")
 
-	// Bed detail must publish both explicit and default policies before any GET
+	// Bed detail must report enforcement for explicit and default policies before any GET
 	// of the policy endpoint; a read cannot be what makes enforcement visible.
 	expectedBackend, expectedLevel := "netns_nft", "private"
 	if shared {
@@ -82,8 +82,12 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 		if name == "policy-a" {
 			action = "deny"
 		}
-		if n.Isolation.Level != expectedLevel || n.Egress.Backend != expectedBackend || n.Egress.State != protocol.EgressEnforced || n.Egress.Effective == nil || n.Egress.Effective.DefaultAction != action || n.Egress.Requested == nil || n.Egress.Requested.DefaultAction != action || n.Egress.Diagnostic != nil {
+		if n.Isolation.Level != expectedLevel || n.Egress.Backend != expectedBackend || n.Egress.State != protocol.EgressEnforced || n.Egress.Diagnostic != nil {
 			t.Fatalf("network status: %+v", n)
+		}
+		policy := policyRequest(t, c, http.MethodGet, "/v1/beds/"+name+"/network/policy", nil, http.StatusOK)
+		if policy.Effective.DefaultAction != action || policy.Requested.DefaultAction != action {
+			t.Fatalf("initial policy for %s: %+v", name, policy)
 		}
 		if n.DNS == nil || n.DNS.State != protocol.DNSListening || (shared && n.DNS.Mode != "uid_redirect") || (!shared && n.DNS.Mode != "gateway") {
 			t.Fatalf("missing DNS allocation: %+v", n.DNS)
@@ -233,7 +237,7 @@ func policyRequest(t *testing.T, c *apiClient, method, path string, body any, wa
 			t.Fatal(err)
 		}
 		must2xx(t, "compare policy with Bed detail", response)
-		if !reflect.DeepEqual(result, detail.Status.Subsystems.Network.Egress) {
+		if !reflect.DeepEqual(result.EgressSummary, detail.Status.Subsystems.Network.Egress) {
 			t.Fatalf("policy and detail disagree: %+v %+v", result, detail.Status.Subsystems.Network.Egress)
 		}
 	}

@@ -162,8 +162,12 @@ socket 实现细节；`GetFileMetadata` 等业务操作名由调用方 span 负�
 
 ## 接口
 
-`GET /v1/beds` 是 Bed inventory 与调度 hint：实例容量、分别聚合的 phase/activity 数量、每个本机 bed（initializing /
-purging / failed / resident / dormant luggage）的当前事实，不承载 timeline。
+`GET /v1/status` 的 `instance` 只提供默认同步方式、Bed 压力阈值和 Bed、CPU、内存压力。
+Bed 压力使用实时准入计数，读取实例状态无需扫描本地目录或构造 Bed 列表。实例网络诊断位于 `subsystems.network`。
+
+`GET /v1/beds` 的 `beds` 提供每个本机 Bed 的概要。`instance` 提供同一快照的容量、phase/activity 计数、
+保留期限、可回收状态和本地数据量，以及同步和隔离信息。网络策略支持和文件传输能力通过
+`GET /v1/beds/capabilities` 查询。
 
 `GET /v1/beds/:id` 是单 bed 诊断入口。初始化期间先返回 phase/readiness；resident 后在基本视图之外返回：
 
@@ -192,7 +196,7 @@ Tenant 领域 Status → Bed/Tenant 绑定查询 ───┴→ Bed 详情组�
 ```
 
 Subsystem 状态分别表达期望配置、实际采用的机制与落实结果；具体结构由领域拥有。房型和 Ready 不替代这些事实，
-例如 shared Network 可以保留 egress.requested 而 egress.effective=null、egress.state=unenforced；共享 Chromium/MCP 出站不继承 Bed 进程网络保证。
+例如 shared Network 的 Bed 详情可以报告 `egress.state=unenforced`，策略接口仍保留 `requested` 并返回 `effective=null`。共享 Chromium/MCP 出站不继承 Bed 进程网络保证。
 
 **Subsystem Status** 表示领域的实例级报告，是粒度约定，不另抽跨领域公共类型。
 各领域定义自己的具体 Status，通过子系统的 `Status()` 提供，Bed Manager 聚合所属子系统。
@@ -223,7 +227,7 @@ Resource 分别拥有网络、执行、同步和资源报告。`environment` 保
 状态接口只报告各子系统最终采用的能力、探测结果与原因，`isolation.effective` 只报告 fs/net 实际房型的较低值，使用方自行判断是否满足要求。
 各子系统选择与执行环境验证的失败原因写入日志，不在实例内保存历史数组，也不进入 `/v1/status`。
 文件等级使用 shared/confined/private，网络使用 shared/private；各自通过 room 映射到统一房型。Bed detail 使用准备后的领域事实，不能复用实例支持上限。
-网络通过 isolation.level/room 与 egress.state 报告实际能力，egress.requested 与 egress.effective 分开。
+Bed 网络详情通过 `isolation.level/room` 与 `egress.state` 报告实际能力，`dns` 提供监听状态和计数。完整规则见[网络策略接口](network.md#状态契约)。
 实例组合探测与各子系统独立前置条件区分。Bed inventory 与容量是摘要，不展开 Bed 或 Tenant 详情。
 状态报告不披露凭据、远端存储地址或可操作其他 Tenant 的资源句柄。
 

@@ -28,7 +28,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/store"
 )
 
-// Status aggregates Bed inventory and domain-owned Subsystem Status. Amenity
+// Status aggregates instance signals and domain-owned Subsystem Status. Amenity
 // facilities are peers and are composed separately by the Hostel instance.
 type Status struct {
 	Isolation     model.RoomStatus     `json:"isolation"`
@@ -46,14 +46,15 @@ type Status struct {
 	} `json:"subsystems"`
 }
 
-// StatusInstance adds Hostel/Carrier signals to the Bed-derived instance
-// summary. Bed rows remain owned by GET /v1/beds.
+// StatusInstance reports pressure from live admission counters.
+// +spec=`Only GET /v1/beds captures the inventory and its retention and capacity summary.`
+// +link=component://docs/observability.md
 type StatusInstance struct {
-	InstanceStatus
-	BedPressureThresholdPercent int  `json:"bed_pressure_threshold_percent"`
-	BedPressure                 bool `json:"bed_pressure"`
-	CPUPressure                 bool `json:"cpu_pressure"`
-	MemoryPressure              bool `json:"memory_pressure"`
+	Sync                        string `json:"sync"`
+	BedPressureThresholdPercent int    `json:"bed_pressure_threshold_percent"`
+	BedPressure                 bool   `json:"bed_pressure"`
+	CPUPressure                 bool   `json:"cpu_pressure"`
+	MemoryPressure              bool   `json:"memory_pressure"`
 }
 
 const (
@@ -80,14 +81,19 @@ func (m *Manager) Status() Status {
 	m.diagnosticsMu.RLock()
 	environment := m.environment
 	m.diagnosticsMu.RUnlock()
-	inventory := m.InventoryStatus()
 	resourceStatus := m.resourceManager.Status()
-	report := Status{Instance: StatusInstance{InstanceStatus: inventory.Instance,
-		BedPressureThresholdPercent: m.pressurePercent,
-		BedPressure:                 m.bedPressureForCounts(int64(inventory.Instance.OccupiedBeds), int64(inventory.Instance.PinnedBeds)),
-		CPUPressure:                 resourceStatus.Admission.CPUPressure, MemoryPressure: resourceStatus.Admission.MemoryPressure},
-		LocalCleanups: m.localCleanupReports(), Environment: environment,
-		Isolation: m.RoomStatus()}
+	report := Status{
+		Instance: StatusInstance{
+			Sync:                        m.SyncName(),
+			BedPressureThresholdPercent: m.pressurePercent,
+			BedPressure:                 m.BedPressure(),
+			CPUPressure:                 resourceStatus.Admission.CPUPressure,
+			MemoryPressure:              resourceStatus.Admission.MemoryPressure,
+		},
+		LocalCleanups: m.localCleanupReports(),
+		Environment:   environment,
+		Isolation:     m.RoomStatus(),
+	}
 	report.Subsystems.Filesystem = m.files.Status()
 	report.Subsystems.Configuration = m.configurations.Status()
 	report.Subsystems.Privilege = m.privileges.Status()

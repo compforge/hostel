@@ -89,14 +89,17 @@ Bed 的 `status.subsystems.network`：
     "diagnostic": {"code": "ipv4_forwarding_unavailable", "cause": "carrier", "stage": "forwarding", "message": "IPv4 forwarding is unavailable"}
   },
   "egress": {
-    "backend": "uid_nft", "state": "enforced", "scope": "bed_processes",
-    "requested": {"defaultAction": "deny", "egress": []},
-    "effective": {"defaultAction": "deny", "egress": []}
+    "backend": "uid_nft", "state": "enforced", "scope": "bed_processes"
+  },
+  "dns": {
+    "mode": "uid_redirect", "state": "listening",
+    "stats": {"received": 3, "forwarded": 3, "replied": 3}
   }
 }
 ```
 
-`egress.backend` 是该 Bed 实际使用的机制。`requested` 是已接受且规范化的目标（未声明时为默认 allow），
+Bed 详情用 `egress` 摘要报告实际机制、执行状态、作用范围和可选诊断。DNS 统计只出现在 Bed 详情。
+完整策略通过 `GET /v1/beds/{id}/network/policy` 查询。`requested` 是已接受且规范化的目标（未声明时为默认 allow），
 `effective` 是最近确认已落实的策略，不是每次读取时重新做的连通性探测。没有可确认的策略时为 null。
 空规则数组可编码为 null 或 []，语义相同。明确的 allow all、deny all 和规则策略都可以是 enforced。
 
@@ -118,7 +121,7 @@ GET 不调用后端、不探测、不更新状态。初始默认策略在资源�
 forwarding 缺口只归 isolation；UID 依赖、nft 权限和策略更新错误归 egress。
 共享网络的 UID 策略不会提高 room，`scope=bed_processes` 不覆盖共享代理、浏览器或 daemon 代发请求。
 
-策略 GET 和修改成功响应直接返回 `EgressStatus`，与 Bed 详情的 `network.egress` 内容相同。
+策略 GET、修改成功响应和同一 Bed 的 `/network/healthz` 返回 `EgressStatus`，在摘要之外提供 `requested` 和 `effective`。
 接口只保留这一套状态契约，不提供旧字段映射或历史数据迁移。Bed gateway 归属 `isolation.gateway`。
 
 ## Pillow 端口与 Network allocation
@@ -240,7 +243,7 @@ Evict/Purge 或实例关闭重试。网络地址和 namespace 不写入 workspac
 
 `/v1/status` 的 `subsystems.network` 与 `/healthz.network` 返回 isolation / egress 和工具状态，见上面的状态契约。
 netns 是否采用从 `isolation.level=private` 或工具 selected 判断；读取状态不触发探测。
-Bed 状态报告实际 isolation level/room/gateway，以及 egress requested/effective/state 和各自诊断。
+Bed 详情报告实际 isolation level/room/gateway、egress backend/state/scope 和各自诊断。
 `/v1/isolated` 的 share_net 依据实际网络等级；显式参数与实际能力冲突仍报错。
 
 共享 Chromium 的 BrowserContext 不是 OS 网络边界。待办是在创建 Context 时设置各 Bed
@@ -293,7 +296,7 @@ UID backend 将 Bed 的 socket 视为 Carrier netns 内的本地出站流量，�
 诊断时同时读取网络空间与策略执行事实：`isolation.probe` 可保留 `forwarding` 缺口，网络报告
 `isolation.level=shared` / `isolation.room=dorm`；UID 规则成功安装后，Bed 报告
 `egress.backend=uid_nft`、`egress.state=enforced`，策略 API 直接返回同一份 egress 快照。
-UID 机制也不可用时报告 `egress.backend=none`、`egress.state=unenforced`、`egress.effective=null`，并保留 requested 与独立诊断，caller 可据此拒绝使用；
+UID 机制也不可用时，Bed 详情报告 `egress.backend=none`、`egress.state=unenforced` 和独立诊断，策略接口保留 requested 并返回 `effective=null`。caller 可据此拒绝使用。
 已选择机制后的具体规则安装失败则使 Bed 初始化失败，不能伪装成功。
 forwarding 配置由 Carrier 提供方决定，Hostel 不将其修改为 1，也不支持 live Bed 的跨机制热切换。
 

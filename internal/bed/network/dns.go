@@ -12,7 +12,8 @@ import (
 )
 
 // BedStatus adds live counters to the Bed snapshot without taking a policy lock or probing DNS.
-func (m *Manager) BedStatus(b *bed.Bed, status protocol.NetworkStatus) protocol.NetworkStatus {
+func (m *Manager) BedStatus(b *bed.Bed, snapshot bed.NetworkStatus) protocol.NetworkStatus {
+	status := protocol.NetworkStatus{Isolation: snapshot.Isolation, Egress: snapshot.Egress.EgressSummary}
 	m.hookMu.Lock()
 	a := m.allocations[b]
 	var monitor *hostnetwork.DNSMonitor

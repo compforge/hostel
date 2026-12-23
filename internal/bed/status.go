@@ -46,7 +46,10 @@ type FilesystemStatus struct {
 	Workdir string `json:"-"`
 }
 type PrivilegeStatus = protocol.PrivilegeStatus
-type NetworkStatus = protocol.NetworkStatus
+type NetworkStatus struct {
+	Isolation protocol.NetworkIsolationStatus
+	Egress    protocol.EgressStatus
+}
 type StoreStatus = protocol.StoreStatus
 type ExecutorStatus = protocol.ExecutorStatus
 type ResourceStatus = protocol.ResourceStatus

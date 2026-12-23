@@ -21,7 +21,7 @@ func (m *Manager) SetNetworkManager(manager *network.Manager) {
 	manager.SetDedicatedUIDs(m.privileges.Status().BedUser.Strategy == "per_bed")
 	m.network = manager
 }
-func (m *Manager) BedNetworkStatus(b *bed.Bed, status protocol.NetworkStatus) protocol.NetworkStatus {
+func (m *Manager) BedNetworkStatus(b *bed.Bed, status bed.NetworkStatus) protocol.NetworkStatus {
 	return m.network.BedStatus(b, status)
 }
 

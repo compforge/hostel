@@ -72,7 +72,8 @@ func TestDNSWithoutMonitor(t *testing.T) {
 		protocol.EgressUnknown:    protocol.DNSUnknown,
 		protocol.EgressEnforced:   protocol.DNSUnknown,
 	} {
-		n := protocol.NetworkStatus{Egress: protocol.EgressStatus{State: egress}}
+		var n bed.NetworkStatus
+		n.Egress.State = egress
 		if got := m.BedStatus(b, n).DNS; got == nil || got.Mode != "none" || got.State != want {
 			t.Errorf("egress=%s: %+v", egress, got)
 		}
