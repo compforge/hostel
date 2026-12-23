@@ -129,7 +129,7 @@ bed core
 
 每个 execution 至少写 started 与 finished 两条结构化日志。字段包含 execution id、bed、mode、
 executor id、executor backend、process outcome、exit code 或 signal、termination cause 与 duration；
-不得记录 command、env 或原始输出。实际 backend 同时进入 health / capabilities，调用方不从配置推断运行态。
+不得记录 command、env 或原始输出。实际 backend 同时进入 health 和实例状态，调用方不从配置推断运行态。
 
 带有效 span context 的生命周期与 execution 日志增加 `trace_id` / `span_id`，用于从日志跳转到
 Trace；启动日志和没有上下文的后台日志保持原格式。
@@ -162,12 +162,16 @@ socket 实现细节；`GetFileMetadata` 等业务操作名由调用方 span 负�
 
 ## 接口
 
-`GET /v1/status` 的 `instance` 只提供默认同步方式、Bed 压力阈值和 Bed、CPU、内存压力。
+`GET /v1/status` 的 `instance` 只提供 Bed 压力阈值和 Bed、CPU、内存压力。
 Bed 压力使用实时准入计数，读取实例状态无需扫描本地目录或构造 Bed 列表。实例网络诊断位于 `subsystems.network`。
 
 `GET /v1/beds` 的 `beds` 提供每个本机 Bed 的概要。`instance` 提供同一快照的容量、phase/activity 计数、
-保留期限、可回收状态和本地数据量，以及同步和隔离信息。网络策略支持和文件传输能力通过
-`GET /v1/beds/capabilities` 查询。
+保留期限、可回收状态和本地数据量，以及同步和隔离信息。
+
+`GET /v1/status` 的 `capabilities` 声明 `bed_pillows`、`volume_persistence`、`network_policy`
+和支持的 `transfer_syncs`。协议支持项和实际可用性分开报告。默认同步方式、文件传输配置状态及
+传输实例 ID 分别由 `subsystems.store.default_sync`、`transfers_configured` 和 `transfer_instance_id` 提供。
+v15 移除了独立的能力查询路由。
 
 `GET /v1/beds/:id` 是单 bed 诊断入口。初始化期间先返回 phase/readiness；resident 后在基本视图之外返回：
 
@@ -179,7 +183,7 @@ Bed 压力使用实时准入计数，读取实例状态无需扫描本地目录�
 每条 record 包含 action 结果、来源或触发原因、起止时间、总耗时、阶段耗时和失败阶段。
 接口只返回固定数量的最近摘要，不返回原始日志或无限增长的历史。
 
-实例 health / capabilities 表达 Hostel 是否可服务、实际选定的机制和当前可用能力；
+实例 health 和 status 表达 Hostel 是否可服务、实际选定的机制和当前可用能力；
 不能把某个 Bed 的一次失败泛化成全实例能力缺席。文件档位、workspace 进程视图、网络
 作用域、资源记账、容量准入和设施状态分别披露。`isolator_ok`、Bed Ready 或 amenity
 running 都不能推导出完整隔离，语义由 [isolation.md](isolation.md) 统一定义。
@@ -216,7 +220,7 @@ Bed 详情的 `status.lifecycle` 由 Bed Manager 提供；Tenant 状态由设施
 不复制进 Bed。Tenant Status 的字段跟随设施领域：浏览器就绪和 MCP 连接池不是同一种状态。
 接口不根据 Status 推导更强的隔离保证，也不执行生命周期 hook、探测或远端 I/O。状态读取只读取已发布的内存状态，不持有慢操作的协调锁；Tenant 存在不代表设施提供强制隔离。
 
-`GET /v1/status` 的 `schema_version` 为 `14`。该接口只组合 Hostel/Carrier 粒度状态，不携带 `beds` 列表；Bed inventory 由 `GET /v1/beds` 独立提供。工具选择报告位于 `subsystems.filesystem.tools`、`subsystems.network.tools` 和 `subsystems.resource.accounting.tools`；每项包含 Policy、Requirements、探测结果、是否选中及原因。`requirements.tools` 是该工具依赖的外部程序列表，与子系统的工具状态映射分别解释。
+`GET /v1/status` 的 `schema_version` 为 `15`。修改或删除已有字段的语义时递增版本，新增可选字段时保持版本。该接口只组合 Hostel/Carrier 粒度状态，不携带 `beds` 列表；Bed inventory 由 `GET /v1/beds` 独立提供。工具选择报告位于 `subsystems.filesystem.tools`、`subsystems.network.tools` 和 `subsystems.resource.accounting.tools`；每项包含 Policy、Requirements、探测结果、是否选中及原因。`requirements.tools` 是该工具依赖的外部程序列表，与子系统的工具状态映射分别解释。
 
 Privilege 的 credential helper 诊断字段为 `helper`。Pillow 主进程的 `phase` 表达运行阶段，独立的 `ready` 表达当前可用性；readiness 变化不终止运行实例。`host.fact` 报告 runtime、process、security_modules、
 namespace_limits、kernel_features 与 ptrace 等启动事实；`host.status` 组合动态资源状态，

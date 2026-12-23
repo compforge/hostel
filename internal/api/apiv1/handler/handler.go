@@ -117,7 +117,6 @@ func (s *Handler) RegisterRoutes(e *gin.Engine) {
 	{
 		v1.GET("", s.bedList)
 		v1.POST("", s.bedCreate)
-		v1.GET("/capabilities", s.capabilities)
 		v1.GET("/:bedId", s.bedGet)
 		v1.POST("/:bedId/renew-expiration", s.bedRenewExpiration)
 		v1.GET("/:bedId/pillows", s.pillowList)
@@ -126,7 +125,7 @@ func (s *Handler) RegisterRoutes(e *gin.Engine) {
 		v1.POST("/:bedId/pillows/:pillow/process/restart", s.pillowRestart)
 		v1.POST("/:bedId/pillows/:pillow/access", s.pillowAccess)
 		v1.DELETE("/:bedId/pillow-holds/:holdId", s.pillowHoldRelease)
-		v1.GET("/:bedId/network/healthz", s.networkPolicy)
+		v1.GET("/:bedId/network/healthz", s.networkHealth)
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 			v1.Handle(method, "/:bedId/network/policy", s.networkPolicy)
 		}

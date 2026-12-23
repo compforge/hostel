@@ -33,14 +33,16 @@ func TestNetworkCauseAcrossStatusAndCreate(t *testing.T) {
 		t.Run(string(cause), func(t *testing.T) {
 			s := newTestServer(t)
 			s.mgr.SetNetworkManager(network.WithProvider(failedNetworkProbe{cause: cause}, model.StatusWriter[model.NetworkStatus]{}))
-			rec := do(t, s, http.MethodGet, "/v1/beds/capabilities", nil, nil)
-			var capability struct {
-				Network network.Status `json:"network"`
+			rec := do(t, s, http.MethodGet, "/v1/status", nil, nil)
+			var status struct {
+				Subsystems struct {
+					Network network.Status `json:"network"`
+				} `json:"subsystems"`
 			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &capability); err != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
 				t.Fatal(err)
 			}
-			if rec.Code != 200 || capability.Network.Isolation.Diagnostic.Cause != string(cause) {
+			if rec.Code != 200 || status.Subsystems.Network.Isolation.Diagnostic.Cause != string(cause) {
 				t.Fatalf("%d %s", rec.Code, rec.Body)
 			}
 			body := `{"id":"policy-probe","networkPolicy":{"defaultAction":"deny"},"pillows":[{"name":"main","mounts":[{"volume":"workspace","path":"/workspace"}]}]}`

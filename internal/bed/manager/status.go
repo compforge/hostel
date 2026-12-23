@@ -50,11 +50,10 @@ type Status struct {
 // +spec=`Only GET /v1/beds captures the inventory and its retention and capacity summary.`
 // +link=component://docs/observability.md
 type StatusInstance struct {
-	Sync                        string `json:"sync"`
-	BedPressureThresholdPercent int    `json:"bed_pressure_threshold_percent"`
-	BedPressure                 bool   `json:"bed_pressure"`
-	CPUPressure                 bool   `json:"cpu_pressure"`
-	MemoryPressure              bool   `json:"memory_pressure"`
+	BedPressureThresholdPercent int  `json:"bed_pressure_threshold_percent"`
+	BedPressure                 bool `json:"bed_pressure"`
+	CPUPressure                 bool `json:"cpu_pressure"`
+	MemoryPressure              bool `json:"memory_pressure"`
 }
 
 const (
@@ -84,7 +83,6 @@ func (m *Manager) Status() Status {
 	resourceStatus := m.resourceManager.Status()
 	report := Status{
 		Instance: StatusInstance{
-			Sync:                        m.SyncName(),
 			BedPressureThresholdPercent: m.pressurePercent,
 			BedPressure:                 m.BedPressure(),
 			CPUPressure:                 resourceStatus.Admission.CPUPressure,

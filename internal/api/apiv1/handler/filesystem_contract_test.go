@@ -32,11 +32,15 @@ func TestBedWorkdirUsesBedPath(t *testing.T) {
 
 func TestProcessViewHTTPContract(t *testing.T) {
 	s := newTestServerWithBed(t)
-	for _, endpoint := range []string{"/healthz", "/v1/beds/capabilities"} {
+	for _, endpoint := range []string{"/healthz", "/v1/status"} {
 		rec := do(t, s, http.MethodGet, endpoint, nil, nil)
 		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
+		}
+		if endpoint == "/v1/status" {
+			subsystems, _ := body["subsystems"].(map[string]any)
+			body, _ = subsystems["filesystem"].(map[string]any)
 		}
 		view, ok := body["process_view"].(map[string]any)
 		if rec.Code != http.StatusOK || !ok || view["mode"] == "" {

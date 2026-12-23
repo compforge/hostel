@@ -59,7 +59,7 @@ Hostel 不修改 Carrier 接口，不持续监听路由变化；出口变更后�
 状态中的 cause 是失败证据的展示，不参与重新分类；未知错误不会因为发生在 Bed 内就归为 bed。
 
 
-`/v1/status` 的 `subsystems.network` 与 `/v1/beds/capabilities` 的 `network` 报告实例能力。
+`/v1/status` 的 `subsystems.network` 报告实例能力。
 各维度的 `diagnostic.cause` 表示归因，`probe.stage` 表示检测阶段，`diagnostic.message` / `probe.error` 保存运维详情。
 Bed 的 `egress.scope` 表示策略执行范围，不是错误归因。
 
@@ -74,7 +74,7 @@ namespace 命令或连通性失败本身不能证明是 carrier 还是 Bed 实�
 Network 如实报告两个独立维度：`isolation` 表示网络空间，`egress` 表示出站策略执行。
 Hostel 不承担 sandctl / Hibot 的协议适配或接纳判断。UID/GID 由 Privilege 持有，Network 消费已经准备好的身份。
 
-实例级 `/v1/status.subsystems.network` 和 `/v1/beds/capabilities.network`：
+实例级 `/v1/status.subsystems.network`：
 
 - `isolation.level` / `room` 是当前选择，`supported` 是配置和探测确认可用的模式；shared 对应 dorm，private 对应 suite。
 - `egress.backend` 是供 Bed 使用的实现：`netns_nft`、`uid_nft` 或 `none`，不表示某个 Bed 已安装规则。
@@ -121,7 +121,8 @@ GET 不调用后端、不探测、不更新状态。初始默认策略在资源�
 forwarding 缺口只归 isolation；UID 依赖、nft 权限和策略更新错误归 egress。
 共享网络的 UID 策略不会提高 room，`scope=bed_processes` 不覆盖共享代理、浏览器或 daemon 代发请求。
 
-策略 GET、修改成功响应和同一 Bed 的 `/network/healthz` 返回 `EgressStatus`，在摘要之外提供 `requested` 和 `effective`。
+策略 GET 和修改成功响应返回 `EgressStatus`，在摘要之外提供 `requested` 和 `effective`。
+同一 Bed 的 `/network/healthz` 只返回与 Bed 详情一致的 `EgressSummary`，读取不续期。
 接口只保留这一套状态契约，不提供旧字段映射或历史数据迁移。Bed gateway 归属 `isolation.gateway`。
 
 ## Pillow 端口与 Network allocation
@@ -313,7 +314,7 @@ forwarding 配置由 Carrier 提供方决定，Hostel 不将其修改为 1，也
 NetworkManager 同时拥有 Bed netns 和有效策略。控制面可以在 `POST /v1/beds` 的
 `networkPolicy` 字段指定初始策略，规则安装成功后才发布 Bed 就绪；重复创建相同 Bed
 不会重置运行期策略，初始参数冲突则拒绝。shared 网络下优先用实际分配的独立 UID 执行策略；该机制不可用时仍可接纳声明，并明确报告请求规则未执行；caller 根据实际状态决定是否使用。
-`/v1/beds/capabilities` 的 `network_policy` 表示 API 支持，不代表当前环境可执行全部规则。
+`/v1/status` 的 `capabilities.network_policy` 表示 API 支持，不代表当前环境可执行全部规则。
 
 每个现存 Bed 提供 `/v1/beds/{id}/network/policy`：GET 查询、POST/PUT 替换、PATCH 合并
 规则数组、DELETE 删除 target 字符串数组。`/network/healthz` 查询同一 Bed 的有效状态。

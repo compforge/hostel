@@ -156,7 +156,7 @@ func TestStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode diagnostics: %v", err)
 	}
-	if body["schema_version"] != float64(14) {
+	if body["schema_version"] != float64(15) {
 		t.Fatalf("diagnostics schema_version = %v", body["schema_version"])
 	}
 	if _, exists := body["beds"]; exists {
@@ -786,13 +786,29 @@ func TestBedsCRUD(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	s := newTestServerWithBed(t)
-	rec := do(t, s, "GET", "/v1/beds/capabilities", nil, nil)
-	var caps map[string]any
-	_ = json.Unmarshal(rec.Body.Bytes(), &caps)
-	accounting, _ := caps["resource_accounting"].(map[string]any)
-	if caps["command"] != true || caps["pty"] != false ||
-		accounting == nil || accounting["backend"] != "noop" {
+	rec := do(t, s, http.MethodGet, "/v1/status", nil, nil)
+	var body struct {
+		Capabilities map[string]any `json:"capabilities"`
+		Subsystems   struct {
+			Store struct {
+				DefaultSync        string `json:"default_sync"`
+				TransferInstanceID string `json:"transfer_instance_id"`
+			} `json:"store"`
+		} `json:"subsystems"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	caps := body.Capabilities
+	if caps["bed_pillows"] != true || caps["network_policy"] != true || caps["volume_persistence"] != true || caps["transfer_syncs"] == nil {
 		t.Fatalf("capabilities = %v", caps)
+	}
+	if body.Subsystems.Store.DefaultSync != "noop" || body.Subsystems.Store.TransferInstanceID == "" {
+		t.Fatalf("missing store facts: %+v", body.Subsystems.Store)
+	}
+	// The former resource path is available as an ordinary Bed name.
+	if rec := do(t, s, http.MethodGet, "/v1/beds/capabilities", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unexpected capabilities route: %d", rec.Code)
 	}
 }
 

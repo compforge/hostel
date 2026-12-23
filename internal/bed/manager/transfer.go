@@ -49,7 +49,6 @@ func (m *Manager) CancelTransfer(bedID, id, instanceID string) (store.Transfer, 
 	return m.store.CancelTransfer(bedID, id, instanceID)
 }
 func (m *Manager) TransferInstanceID() string { return m.store.TransferInstanceID() }
-func (m *Manager) TransfersConfigured() bool  { return m.store.TransfersConfigured() }
 
 func (m *Manager) stopBedTransfers(bedID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

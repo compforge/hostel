@@ -104,7 +104,6 @@ func newTransferRegistry() *transferRegistry {
 }
 
 func (s *Manager) TransferInstanceID() string { return s.transfers.instanceID }
-func (s *Manager) TransfersConfigured() bool  { return s.cfg.Bucket != "" }
 
 func (r TransferRequest) syncOptions() storesync.TransferOptions {
 	return storesync.TransferOptions{Sync: r.Sync, Source: r.Source, Destination: r.Destination, ParentRef: r.ParentRef, Overwrite: r.Overwrite}

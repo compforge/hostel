@@ -51,36 +51,34 @@ type InventoryStatus struct {
 }
 
 type InventoryInstance struct {
-	Status            InstanceState  `json:"status"`
-	Sync              string         `json:"sync"`
-	VolumePersistence bool           `json:"volume_persistence"`
-	Isolation         string         `json:"isolation"`
-	OccupiedBeds      int            `json:"occupied_beds"`
-	ResidentBeds      int            `json:"resident_beds"`
-	MaxBeds           int            `json:"max_beds"`
-	PinnedBeds        int            `json:"pinned_beds"`
-	MaxPinnedBeds     int            `json:"max_pinned_beds"`
-	PhaseCounts       map[string]int `json:"phase_counts"`
-	ActivityCounts    map[string]int `json:"activity_counts"`
-	RetainedUntil     *time.Time     `json:"retained_until"`
-	LuggageBytes      int64          `json:"luggage_bytes"`
-	LuggageHighBytes  int64          `json:"luggage_high_bytes"`
-	LuggageLowBytes   int64          `json:"luggage_low_bytes"`
+	Status           InstanceState  `json:"status"`
+	Sync             string         `json:"sync"`
+	Isolation        string         `json:"isolation"`
+	OccupiedBeds     int            `json:"occupied_beds"`
+	ResidentBeds     int            `json:"resident_beds"`
+	MaxBeds          int            `json:"max_beds"`
+	PinnedBeds       int            `json:"pinned_beds"`
+	MaxPinnedBeds    int            `json:"max_pinned_beds"`
+	PhaseCounts      map[string]int `json:"phase_counts"`
+	ActivityCounts   map[string]int `json:"activity_counts"`
+	RetainedUntil    *time.Time     `json:"retained_until"`
+	LuggageBytes     int64          `json:"luggage_bytes"`
+	LuggageHighBytes int64          `json:"luggage_high_bytes"`
+	LuggageLowBytes  int64          `json:"luggage_low_bytes"`
 }
 
 func (m *Manager) InventoryStatus() InventoryStatus {
 	beds := m.captureInventory()
 	instance := InventoryInstance{
-		Status:            statusOfInstance(beds, time.Now()),
-		Sync:              m.SyncName(),
-		VolumePersistence: true,
-		Isolation:         string(m.RoomStatus().Effective),
-		MaxBeds:           m.maxBeds,
-		MaxPinnedBeds:     m.maxPinnedBeds,
-		LuggageHighBytes:  m.luggageHigh,
-		LuggageLowBytes:   m.luggageLow,
-		PhaseCounts:       map[string]int{},
-		ActivityCounts:    map[string]int{string(ActivityIdle): 0, string(ActivityActive): 0},
+		Status:           statusOfInstance(beds, time.Now()),
+		Sync:             m.SyncName(),
+		Isolation:        string(m.RoomStatus().Effective),
+		MaxBeds:          m.maxBeds,
+		MaxPinnedBeds:    m.maxPinnedBeds,
+		LuggageHighBytes: m.luggageHigh,
+		LuggageLowBytes:  m.luggageLow,
+		PhaseCounts:      map[string]int{},
+		ActivityCounts:   map[string]int{string(ActivityIdle): 0, string(ActivityActive): 0},
 	}
 	for _, phase := range []Phase{PhaseResident, PhaseEvicting, PhasePurging, PhaseDormant, PhaseInitializing, PhaseFailed} {
 		instance.PhaseCounts[string(phase)] = 0

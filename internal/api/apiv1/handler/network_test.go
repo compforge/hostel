@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -56,7 +57,7 @@ func TestNetworkPolicyUnavailableDoesNotPretendSuccess(t *testing.T) {
 	}
 }
 
-// +case:id=network_status_views,desc=`Read each view for a Bed with an explicit policy`,expect=`Inventory remains compact and only policy endpoints include the rules`
+// +case:id=network_status_views,desc=`Read each view for a Bed with an explicit policy`,expect=`Inventory remains compact and only the policy endpoint includes the rules`
 func TestNetworkStatusViews(t *testing.T) {
 	s := newTestServerWithBed(t)
 	const bedPath = "/v1/beds/test-bed"
@@ -85,21 +86,17 @@ func TestNetworkStatusViews(t *testing.T) {
 	}
 	for _, path := range []string{"/v1/status", "/v1/beds"} {
 		instance := object(path, "instance")
-		if len(instance["sync"]) == 0 {
+		if path == "/v1/beds" && len(instance["sync"]) == 0 {
 			t.Fatalf("%s: missing sync", path)
 		}
-		for _, key := range []string{"network", "network_policy", "transfer_syncs", "file_transfers", "transfer_instance_id"} {
+		for _, key := range []string{"volume_persistence", "network", "network_policy", "transfer_syncs", "file_transfers", "transfer_instance_id"} {
 			if _, ok := instance[key]; ok {
 				t.Errorf("%s duplicates capability %s", path, key)
 			}
 		}
-		if path == "/v1/status" && (instance["phase_counts"] != nil || instance["activity_counts"] != nil || instance["retained_until"] != nil) {
+		if path == "/v1/status" && (instance["sync"] != nil || instance["phase_counts"] != nil || instance["activity_counts"] != nil || instance["retained_until"] != nil) {
 			t.Error("status includes inventory")
 		}
-	}
-	capabilities := object("/v1/beds/capabilities")
-	if string(capabilities["network_policy"]) != "true" || capabilities["transfer_syncs"] == nil || capabilities["transfer_instance_id"] == nil || capabilities["file_transfers"] == nil {
-		t.Error("missing policy or transfer capabilities")
 	}
 	n := object(bedPath, "status", "subsystems", "network")
 	var summary map[string]json.RawMessage
@@ -109,10 +106,12 @@ func TestNetworkStatusViews(t *testing.T) {
 	if n["dns"] == nil || summary["state"] == nil || summary["requested"] != nil || summary["effective"] != nil {
 		t.Fatalf("unexpected Bed network: %s", n)
 	}
-	for _, suffix := range []string{"/network/policy", "/network/healthz"} {
-		policy := object(bedPath + suffix)
-		if !strings.Contains(string(policy["requested"]), "example.org") || string(policy["effective"]) != "null" {
-			t.Fatalf("%s: incomplete policy: %s", suffix, policy)
-		}
+	health := object(bedPath + "/network/healthz")
+	if !reflect.DeepEqual(health, summary) {
+		t.Fatalf("health %s differs from Bed summary %s", health, summary)
+	}
+	policy := object(bedPath + "/network/policy")
+	if !strings.Contains(string(policy["requested"]), "example.org") || string(policy["effective"]) != "null" {
+		t.Fatalf("incomplete policy: %s", policy)
 	}
 }

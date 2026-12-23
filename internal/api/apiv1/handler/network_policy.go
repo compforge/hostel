@@ -15,6 +15,17 @@ import (
 	"github.com/qiankunli/hostel/internal/tracing"
 )
 
+// Network health is an observation. Reading it must not acquire an operation
+// or refresh the Bed's retention clock.
+func (s *Handler) networkHealth(c *gin.Context) {
+	b, ok := s.mgr.Get(c.Param("bedId"))
+	if !ok {
+		respondError(c, http.StatusNotFound, apiview.ErrBedInvalid, "bed not found")
+		return
+	}
+	c.JSON(http.StatusOK, b.Bed.Status().Network.Egress.EgressSummary)
+}
+
 func (s *Handler) networkPolicy(c *gin.Context) {
 	b, ok := s.mgr.Get(c.Param("bedId"))
 	if !ok {

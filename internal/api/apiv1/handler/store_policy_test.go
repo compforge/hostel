@@ -31,10 +31,6 @@ func TestBedStoreAPISelectionAndConflict(t *testing.T) {
 			t.Fatalf("invalid store=%d %s", rec.Code, rec.Body.String())
 		}
 	}
-	rec = do(t, s, http.MethodGet, "/v1/beds/capabilities", nil, nil)
-	if !strings.Contains(rec.Body.String(), `"volume_persistence":true`) {
-		t.Fatalf("capabilities=%s", rec.Body.String())
-	}
 }
 
 func TestManagedSyncRequiresDurableBackend(t *testing.T) {

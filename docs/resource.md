@@ -15,7 +15,7 @@ Hostel 的资源治理分成四层：**采集事实 → 汇报事实 → 执行�
 ### 1. 事实、投影、策略、执行分层
 
 - **采集**回答“现在有多少资源、用了多少”，来源必须是运行时事实。
-- **汇报**把同一份事实投影给 healthz、inventory、capabilities 和 metrics，供人或上游调度器观察。
+- **汇报**把同一份事实投影给 healthz、inventory、status 和 metrics，供人或上游调度器观察。
 - **策略**回答“是否继续接纳新负载”，当前包括数量安全阀和 carrier 资源水位。
 - **隔离**回答“已经接纳的负载最多能用多少”，应由 cgroup 等内核原语强制执行，而不是用户态轮询。
 
@@ -72,7 +72,7 @@ working set 更保守，更贴近 cgroup OOM 边界，适合“还能不能接�
 
 同一份资源事实按受众投影，不要求调用方自己拼装结论：
 
-- `resource_admission`：在 `/healthz`、`GET /v1/status` 的 Resource Subsystem 和 capabilities 中报告有限 cgroup 配额、
+- `resource_admission`：在 `/healthz`、`GET /v1/status` 的 Resource Subsystem 中报告有限 cgroup 配额、
   最新 CPU/内存占比、配置水位、采样状态、reason 和 `accepting` verdict。
 - `resource_accounting`：报告 per-bed 精确记账是否可用及 backend；它与 carrier admission 的
   available 状态相互独立。
