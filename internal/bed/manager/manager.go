@@ -38,7 +38,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/resource"
 	"github.com/qiankunli/hostel/internal/bed/store"
 	hostfacts "github.com/qiankunli/hostel/internal/host/facts"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -47,7 +47,7 @@ type Manager struct {
 	portMappings        *network.PortMappings
 	configurations      *configuration.Manager
 	configurationConfig configuration.Config
-	ports               *hostnetwork.PortManager
+	ports               *ports.Manager
 	pillows             *pillow.Manager
 	pillowStatusMu      sync.Mutex
 	pillowHolds         map[string]*pillowHold

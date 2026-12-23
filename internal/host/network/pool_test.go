@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/qiankunli/hostel/internal/host/network/egress"
 )
 
 type fakeBackend struct {
@@ -58,7 +60,7 @@ func TestDisabledDoesNotChangeCommands(t *testing.T) {
 	cmd := exec.Command("/bin/sh", "-c", "echo hi")
 	before := cmd.String()
 	lease, err := m.Acquire(context.Background(), "a")
-	if !errors.Is(err, ErrUnavailable) {
+	if !errors.Is(err, egress.ErrUnavailable) {
 		t.Fatalf("disabled pool: %v", err)
 	}
 	if lease != nil {

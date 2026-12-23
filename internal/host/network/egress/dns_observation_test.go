@@ -1,4 +1,4 @@
-package network
+package egress
 
 import (
 	"context"
@@ -115,8 +115,7 @@ func TestDNSForwarderFailureCounters(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer silent.Close()
-	d := newDNSForwarder("127.0.0.1", []string{silent.LocalAddr().String(), "127.0.0.1:1"})
-	d.policy = newPolicyForTest()
+	d := NewDNSForwarder(DNSConfig{Listen: "127.0.0.1:0", Upstreams: []string{silent.LocalAddr().String(), "127.0.0.1:1"}}, newPolicyForTest())
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	var logged DNSFailure
@@ -149,8 +148,7 @@ func TestDNSForwarderFailureCounters(t *testing.T) {
 
 func TestDNSInvalidQueryIsDropped(t *testing.T) {
 	query, response := dnsTestMessages(t)
-	d := newDNSForwarder("127.0.0.1", nil)
-	d.policy = newPolicyForTest()
+	d := NewDNSForwarder(DNSConfig{Listen: "127.0.0.1:0"}, newPolicyForTest())
 	for _, payload := range [][]byte{nil, query[:len(query)-2], response} {
 		d.handle(t.Context(), newDNSQuery("udp"), payload, func([]byte) error {
 			t.Fatal("invalid query received a reply")
@@ -163,15 +161,14 @@ func TestDNSInvalidQueryIsDropped(t *testing.T) {
 }
 
 func TestDNSOverload(t *testing.T) {
-	d := newDNSForwarder("127.0.0.1", nil)
-	d.address = "127.0.0.1:0"
+	d := NewDNSForwarder(DNSConfig{Listen: "127.0.0.1:0"}, nil)
 	d.slots = make(chan struct{})
 	if err := d.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
 	for _, transport := range []string{"tcp", "udp"} {
-		c, err := net.DialTimeout(transport, d.address, time.Second)
+		c, err := net.DialTimeout(transport, d.Addr().String(), time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}

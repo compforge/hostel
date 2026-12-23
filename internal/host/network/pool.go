@@ -1,4 +1,4 @@
-// Package network provides isolated process networks, DNS and egress enforcement.
+// Package network manages network namespaces, host resources and policy leases.
 package network
 
 import (
@@ -11,6 +11,8 @@ import (
 	"time"
 
 	hostel "github.com/qiankunli/hostel/internal"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	hostprivilege "github.com/qiankunli/hostel/internal/host/privilege"
 )
 
@@ -56,7 +58,7 @@ type Pool struct {
 	publicGID    int
 	mtu          int
 	store        *AllocationStore
-	ports        *PortManager
+	ports        *ports.Manager
 	needsProbe   bool
 	startErr     error
 	mu           sync.Mutex
@@ -82,13 +84,13 @@ func New(publicGID int) *Pool {
 func (m *Pool) SetMTU(mtu int) { m.mtu = mtu }
 
 // SetPortManager is startup-only configuration supplied by the daemon.
-func (m *Pool) SetPortManager(ports *PortManager) { m.ports = ports }
+func (m *Pool) SetPortManager(allocator *ports.Manager) { m.ports = allocator }
 
-func probePoolWithStore(ctx context.Context, store *AllocationStore, mtu, publicGID int, ports ...*PortManager) *Pool {
+func probePoolWithStore(ctx context.Context, store *AllocationStore, mtu, publicGID int, allocator ...*ports.Manager) *Pool {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	b, probe := probeBackendWithStore(ctx, store, mtu, publicGID, ports...)
+	b, probe := probeBackendWithStore(ctx, store, mtu, publicGID, allocator...)
 	report := Status{Available: b != nil && probe.Error == "", Backend: "shared", Probe: probe}
 	report.Probe.DurationMS = time.Since(started).Milliseconds()
 	if report.Available {
@@ -130,7 +132,7 @@ type attachment struct {
 
 func (m *Pool) Acquire(ctx context.Context, key string) (Attachment, error) {
 	if m == nil || !m.Status().Available {
-		return nil, ErrUnavailable
+		return nil, egress.ErrUnavailable
 	}
 	for {
 		m.mu.Lock()

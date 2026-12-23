@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/qiankunli/hostel/internal/bed/network"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
 // Observation failures are availability results, not reasons to terminate a
@@ -37,7 +37,7 @@ func (m *Manager) readinessCheck(g *group, r *record, proc Process, mappings []*
 		ctx, cancel := context.WithTimeout(ctx, time.Duration(probe.TimeoutSeconds)*time.Second)
 		defer cancel()
 		inspection, err := m.inspectListener(ctx, proc.PID(), address)
-		if err == nil && inspection.State == hostnetwork.ListenerForeign {
+		if err == nil && inspection.State == ports.ListenerForeign {
 			// The application may bind during a /proc snapshot. Require a
 			// second consistent observation before replacing its allocation.
 			inspection, err = m.inspectListener(ctx, proc.PID(), address)
@@ -45,24 +45,24 @@ func (m *Manager) readinessCheck(g *group, r *record, proc Process, mappings []*
 		if err != nil {
 			// Do not treat an inconclusive observation as a foreign listener,
 			// or reuse a previously successful observation as current proof.
-			inspection.State = hostnetwork.ListenerUnavailable
+			inspection.State = ports.ListenerUnavailable
 			inspection.Reason = "inspection_failed"
 			m.update(g, r, func(s *Status) { s.Listener = &inspection })
 			return readinessResult{Reason: "ListenerInspectionFailed"}, nil
 		}
 		m.update(g, r, func(s *Status) { s.Listener = &inspection })
 		switch inspection.State {
-		case hostnetwork.ListenerForeign:
+		case ports.ListenerForeign:
 			log.Printf("hostel pillow listener conflict: bed=%s id=%s pillow=%s execution=%s address=%s", g.bed.Name, g.bed.ID, r.spec.Name, proc.ExecutionID(), address)
 			return readinessResult{}, &portConflictError{name: mapping.Status().Name}
-		case hostnetwork.ListenerAbsent:
+		case ports.ListenerAbsent:
 			return readinessResult{Reason: "ListenerAbsent"}, nil
-		case hostnetwork.ListenerUnavailable:
+		case ports.ListenerUnavailable:
 			if !warned {
 				log.Printf("hostel pillow listener inspection unavailable: bed=%s id=%s pillow=%s execution=%s method=%s reason=%s readiness=process_and_probe", g.bed.Name, g.bed.ID, r.spec.Name, proc.ExecutionID(), inspection.Method, inspection.Reason)
 				warned = true
 			}
-		case hostnetwork.ListenerOwned:
+		case ports.ListenerOwned:
 		default:
 			return readinessResult{}, fmt.Errorf("invalid listener inspection state %q", inspection.State)
 		}

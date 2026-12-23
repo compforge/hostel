@@ -1,4 +1,4 @@
-package network
+package egress
 
 import (
 	"slices"
@@ -37,13 +37,6 @@ type DNSMonitor struct {
 
 type DNSProvider interface {
 	DNSMonitor() *DNSMonitor
-}
-
-func (a *attachment) DNSMonitor() *DNSMonitor {
-	if p, ok := a.endpoint.(DNSProvider); ok {
-		return p.DNSMonitor()
-	}
-	return nil
 }
 
 func (m *DNSMonitor) SetFailureLogger(logFailure func(DNSFailure, string)) {

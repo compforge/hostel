@@ -1,4 +1,4 @@
-package network
+package egress
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"codeberg.org/miekg/dns/dnsutil"
 )
 
-type dnsAddress struct {
+type DNSAddress struct {
 	IP  netip.Addr
 	TTL uint32
 }
@@ -33,7 +33,7 @@ func (q *dnsQuery) refused(reason string) ([]byte, error) {
 
 // +spec=`Validate the entire response before learning addresses, then return the original wire message including negative-cache records.`
 // +link=component://docs/network.md
-func (p *policyControl) exchange(ctx context.Context, q *dnsQuery, payload []byte, upstream func() ([]byte, error)) ([]byte, error) {
+func (p *Controller) exchange(ctx context.Context, q *dnsQuery, payload []byte, upstream func() ([]byte, error)) ([]byte, error) {
 	query := &dns.Msg{Data: payload}
 	if err := query.Unpack(); err != nil {
 		q.fail("query", "invalid_query")
@@ -86,7 +86,7 @@ func (p *policyControl) exchange(ctx context.Context, q *dnsQuery, payload []byt
 	// An allowed hostname may use an unlisted CDN alias. Only explicit rules deny it.
 	aliases := p.current
 	aliases.DefaultAction = "allow"
-	var addresses []dnsAddress
+	var addresses []DNSAddress
 	for _, record := range answer.Answer {
 		var ip netip.Addr
 		switch body := record.(type) {
@@ -113,7 +113,7 @@ func (p *policyControl) exchange(ctx context.Context, q *dnsQuery, payload []byt
 		if ttl == 0 {
 			ttl = 1
 		}
-		addresses = append(addresses, dnsAddress{IP: ip, TTL: ttl})
+		addresses = append(addresses, DNSAddress{IP: ip, TTL: ttl})
 	}
 	if p.current.DefaultAction == "deny" && len(addresses) > 0 {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -133,9 +133,9 @@ func (p *policyControl) exchange(ctx context.Context, q *dnsQuery, payload []byt
 			q.fail("learn", "address_limit")
 			return nil, fmt.Errorf("network: DNS policy address limit reached")
 		}
-		entries := make([]dnsAddress, 0, len(learned))
+		entries := make([]DNSAddress, 0, len(learned))
 		for ip, expires := range learned {
-			entries = append(entries, dnsAddress{IP: ip, TTL: uint32(max(1, expires.Sub(now).Seconds()))})
+			entries = append(entries, DNSAddress{IP: ip, TTL: uint32(max(1, expires.Sub(now).Seconds()))})
 		}
 		if err := p.learn(ctx, entries); err != nil {
 			q.fail("learn", "nft_update_failed")

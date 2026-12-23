@@ -1,4 +1,4 @@
-package network
+package ports
 
 import (
 	"context"
@@ -11,12 +11,12 @@ import (
 // TCPForwarder publishes exactly one internally selected endpoint. It has no
 // caller-supplied destination, reconnect or replay semantics.
 type TCPForwarder struct {
-	allocation *PortAllocation
+	allocation *Allocation
 	cancel     context.CancelFunc
 	done       chan struct{}
 }
 
-func NewTCPForwarder(ports *PortManager, owner, target string) (*TCPForwarder, error) {
+func NewTCPForwarder(ports *Manager, owner, target string) (*TCPForwarder, error) {
 	a, listener, err := ports.Listen(owner, "0.0.0.0:0")
 	if err != nil {
 		return nil, err

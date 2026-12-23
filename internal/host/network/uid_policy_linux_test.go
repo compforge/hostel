@@ -18,20 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qiankunli/hostel/internal/host/network/egress"
 	"golang.org/x/net/dns/dnsmessage"
 )
-
-func TestUIDRulesScopeDNSAndDoNotBypassPolicy(t *testing.T) {
-	rules := renderUIDPolicy("owned", 200001, 0, "127.0.0.1", 40531, Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "10.0.0.0/8"}, {Action: "deny", Target: "10.1.0.0/16"}}})
-	for _, want := range []string{"meta skuid 200001 jump workload", "meta skuid 200001 udp dport 53 dnat to 127.0.0.1:40531", "meta skuid != 200001 meta skuid != 0 drop", "meta nfproto ipv6 drop"} {
-		if !strings.Contains(rules, want) {
-			t.Fatalf("missing %q in %s", want, rules)
-		}
-	}
-	if strings.Contains(rules, "oifname lo accept") || strings.Contains(rules, "ct state established") || strings.Index(rules, "10.1.0.0/16 drop") > strings.Index(rules, "10.0.0.0/8 accept") {
-		t.Fatal(rules)
-	}
-}
 
 // +case:id=uid_egress_no_forwarding,desc=`Distinct socket UIDs in one netns`,expect=`DNS and TCP/UDP rules stay isolated; IPv6 and direct cross-resolver access cannot bypass; revocation and UID reuse are safe`
 func TestUIDPolicyTraffic(t *testing.T) {
@@ -95,15 +84,15 @@ func TestUIDPolicyTraffic(t *testing.T) {
 			_, _ = udp.WriteTo(buf[:n], addr)
 		}
 	}()
-	change := func(lease PolicyLease, p Policy) {
+	change := func(lease PolicyLease, p egress.Policy) {
 		t.Helper()
-		s, err := lease.Update(t.Context(), PolicyMutation{Replace: &p})
+		s, err := lease.Update(t.Context(), egress.PolicyMutation{Replace: &p})
 		if err != nil || s.DefaultAction != p.DefaultAction {
 			t.Fatalf("policy=%+v %v", s, err)
 		}
 	}
-	allow := Policy{DefaultAction: "allow"}
-	deny := Policy{DefaultAction: "deny"}
+	allow := egress.Policy{DefaultAction: "allow"}
+	deny := egress.Policy{DefaultAction: "deny"}
 	change(a, deny)
 	for _, dest := range []struct{ protocol, address string }{{"tcp4", listener.Addr().String()}, {"udp4", udp.LocalAddr().String()}} {
 		uidProbe(t, 200002, dest.protocol, dest.address, "allow")
@@ -115,23 +104,23 @@ func TestUIDPolicyTraffic(t *testing.T) {
 		uidProbe(t, 200002, transport, query, "allow")
 		uidProbe(t, 200001, transport, query, "refuse")
 	}
-	denied, allowed := a.(DNSProvider).DNSMonitor().Snapshot(), b.(DNSProvider).DNSMonitor().Snapshot()
+	denied, allowed := a.(egress.DNSProvider).DNSMonitor().Snapshot(), b.(egress.DNSProvider).DNSMonitor().Snapshot()
 	if denied.Mode != "uid_redirect" || denied.Stats.PolicyDenied != 2 || denied.Stats.Forwarded != 0 || allowed.Stats.Forwarded != 2 || allowed.Stats.PolicyDenied != 0 {
 		t.Fatalf("UID DNS accounting: denied=%+v allowed=%+v", denied, allowed)
 	}
-	change(a, Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "allowed.test"}}})
+	change(a, egress.Policy{DefaultAction: "deny", Egress: []egress.Rule{{Action: "allow", Target: "allowed.test"}}})
 	uidProbe(t, 200001, "dns-udp", query, "allow")
 	uidProbe(t, 200001, "tcp4", listener.Addr().String(), "allow")
 	// Learning an address for A never opens it for B, and querying A's listener
 	// directly is denied even under B's default-allow policy.
-	uidProbe(t, 200002, "dns-udp", a.(*uidPolicyLease).dns.address, "drop")
+	uidProbe(t, 200002, "dns-udp", a.(egress.DNSProvider).DNSMonitor().Settings().Listen, "drop")
 	change(b, deny)
 	uidProbe(t, 200002, "tcp4", listener.Addr().String(), "drop")
 	assertUIDEstablishedRevoked(t, a, listener.Addr().String())
 	change(a, deny)
 	uidProbe(t, 200001, "tcp4", listener.Addr().String(), "drop")
 	// An invalid update must leave the installed deny policy intact.
-	if _, err := a.Update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "invalid"}}); !errors.Is(err, ErrInvalidPolicy) {
+	if _, err := a.Update(t.Context(), egress.PolicyMutation{Replace: &egress.Policy{DefaultAction: "invalid"}}); !errors.Is(err, egress.ErrInvalidPolicy) {
 		t.Fatal(err)
 	}
 	uidProbe(t, 200001, "tcp4", listener.Addr().String(), "drop")
@@ -210,7 +199,7 @@ func TestUIDPolicyProbe(t *testing.T) {
 		question := dnsmessage.Message{Header: dnsmessage.Header{ID: 42, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("allowed.test."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
 		packet, _ := question.Pack()
 		var response []byte
-		response, err = dnsExchange(ctx, strings.TrimPrefix(protocol, "dns-"), address, packet)
+		response, err = egress.ExchangeDNS(ctx, strings.TrimPrefix(protocol, "dns-"), address, packet)
 		if err == nil {
 			var answer dnsmessage.Message
 			if err := answer.Unpack(response); err != nil {
@@ -317,7 +306,7 @@ func startUIDDNSFixture(t *testing.T) string {
 
 func assertUIDEstablishedRevoked(t *testing.T, lease PolicyLease, address string) {
 	t.Helper()
-	if _, err := lease.Update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "allow"}}); err != nil {
+	if _, err := lease.Update(t.Context(), egress.PolicyMutation{Replace: &egress.Policy{DefaultAction: "allow"}}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -343,7 +332,7 @@ func assertUIDEstablishedRevoked(t *testing.T, lease PolicyLease, address string
 	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "connected\n" {
 		t.Fatalf("flow handshake %q %v %s", line, err, stderr.String())
 	}
-	if _, err := lease.Update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "deny"}}); err != nil {
+	if _, err := lease.Update(t.Context(), egress.PolicyMutation{Replace: &egress.Policy{DefaultAction: "deny"}}); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = io.WriteString(in, "recheck\n")

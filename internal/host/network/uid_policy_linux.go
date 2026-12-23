@@ -6,15 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/qiankunli/go-stdx/randx"
 	hostel "github.com/qiankunli/hostel/internal"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
 // uidPolicyBackend installs only socket-owner-scoped rules in the current netns.
@@ -23,7 +23,7 @@ type uidPolicyBackend struct {
 	store     *AllocationStore
 	mu        sync.Mutex
 	nft       string
-	ports     *PortManager
+	ports     *ports.Manager
 	upstreams []string
 	leases    map[uint32]*uidPolicyLease
 	closed    bool
@@ -34,21 +34,21 @@ type uidPolicyLease struct {
 	owner    *uidPolicyBackend
 	uid      uint32
 	name     string
-	dns      *dnsForwarder
-	policy   *policyControl
+	dns      *egress.DNSForwarder
+	policy   *egress.Controller
 	table    bool
 	record   *allocationRecord
-	released bool // protected by policy.mu, including incomplete acquisitions
+	released bool // protected by closeMu
 }
 
 // ProbeUIDPolicy validates the complete ruleset without changing routing or
 // sysctls. Actual installation also verifies netlink mutation permissions.
-func ProbeUIDPolicy(ctx context.Context, ports *PortManager, stores ...*AllocationStore) (UIDPolicyProvider, Probe) {
+func ProbeUIDPolicy(ctx context.Context, allocator *ports.Manager, stores ...*AllocationStore) (UIDPolicyProvider, Probe) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	probe := Probe{Stage: "tools", Cause: hostel.CauseCarrier}
-	b := &uidPolicyBackend{ports: ports, leases: make(map[uint32]*uidPolicyLease)}
+	b := &uidPolicyBackend{ports: allocator, leases: make(map[uint32]*uidPolicyLease)}
 	if len(stores) > 0 {
 		b.store = stores[0]
 	}
@@ -65,7 +65,7 @@ func ProbeUIDPolicy(ctx context.Context, ports *PortManager, stores ...*Allocati
 	if err == nil {
 		probe.Stage, probe.Attempted = "uid_rules", true
 		name := "hu_probe_" + randx.Hex(6)
-		rules := renderUIDPolicy(name, 4294967294, uint32(os.Geteuid()), "127.0.0.1", 53535, Policy{DefaultAction: "deny"})
+		rules := egress.RenderUIDPolicy(name, 4294967294, uint32(os.Geteuid()), "127.0.0.1", 53535, egress.Policy{DefaultAction: "deny"})
 		_, err = run(ctx, rules, b.nft, "--check", "-f", "-")
 		if err == nil {
 			// An empty, uniquely owned table exercises create/delete with no packet effect.
@@ -86,7 +86,7 @@ func (b *uidPolicyBackend) Acquire(ctx context.Context, key string, uid uint32) 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return nil, ErrUnavailable
+		return nil, egress.ErrUnavailable
 	}
 	if uid == 0 || uid == uint32(os.Geteuid()) {
 		return nil, fmt.Errorf("UID policy requires a dedicated non-daemon identity")
@@ -100,52 +100,44 @@ func (b *uidPolicyBackend) Acquire(ctx context.Context, key string, uid uint32) 
 	if err != nil {
 		return nil, err
 	}
-	e.policy = &policyControl{current: Policy{DefaultAction: "allow"}, apply: e.apply, learn: e.learn}
-	e.dns = newDNSForwarder("127.0.0.1", b.upstreams)
-	e.dns.address, e.dns.ports, e.dns.owner = "127.0.0.1:0", b.ports, e.name+"/dns"
-	e.dns.policy = e.policy
-	e.dns.monitor.status.Mode = "uid_redirect"
+	initial := egress.Policy{DefaultAction: "allow"}
+	e.policy = egress.NewController(initial, e.apply, e.learn)
+	e.dns = egress.NewDNSForwarder(egress.DNSConfig{
+		Listen: "127.0.0.1:0", Mode: "uid_redirect", Upstreams: b.upstreams,
+		Ports: b.ports, Owner: e.name + "/dns",
+	}, e.policy)
 	b.leases[uid] = e // Own partial allocation before any mutation.
 	if err := e.dns.Start(); err != nil {
 		return e, err
 	}
 	// Include the table in cleanup even if nft's reply is lost after commit.
 	e.table = true
-	if err := e.apply(ctx, e.policy.current); err != nil {
+	if err := e.apply(ctx, initial); err != nil {
 		return e, err
 	}
 	return e, nil
 }
-func (e *uidPolicyLease) apply(ctx context.Context, p Policy) error {
-	host, port, err := net.SplitHostPort(e.dns.address)
-	if err != nil {
-		return err
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil {
-		return err
-	}
-	_, err = run(ctx, renderUIDPolicy(e.name, e.uid, uint32(os.Geteuid()), host, n, p), e.owner.nft, "-f", "-")
+func (e *uidPolicyLease) apply(ctx context.Context, p egress.Policy) error {
+	dns := e.dns.Addr()
+	_, err := run(ctx, egress.RenderUIDPolicy(e.name, e.uid, uint32(os.Geteuid()), dns.Addr().String(), int(dns.Port()), p), e.owner.nft, "-f", "-")
 	return policyTransactionError(ctx, err)
 }
-func (e *uidPolicyLease) learn(ctx context.Context, addresses []dnsAddress) error {
-	_, err := run(ctx, renderDNSSet(e.name, addresses), e.owner.nft, "-f", "-")
+func (e *uidPolicyLease) learn(ctx context.Context, addresses []egress.DNSAddress) error {
+	_, err := run(ctx, egress.RenderDNSSet(e.name, addresses), e.owner.nft, "-f", "-")
 	return err
 }
-func (e *uidPolicyLease) Update(ctx context.Context, change PolicyMutation) (Policy, error) {
-	return e.policy.update(ctx, change)
+func (e *uidPolicyLease) Update(ctx context.Context, change egress.PolicyMutation) (egress.Policy, error) {
+	return e.policy.Update(ctx, change)
 }
-func (e *uidPolicyLease) DNSMonitor() *DNSMonitor { return &e.dns.monitor }
+func (e *uidPolicyLease) DNSMonitor() *egress.DNSMonitor { return e.dns.DNSMonitor() }
 
 func (e *uidPolicyLease) Close(ctx context.Context) error {
 	e.closeMu.Lock()
 	defer e.closeMu.Unlock()
-	e.policy.mu.Lock()
-	defer e.policy.mu.Unlock()
 	if e.released {
 		return nil
 	}
-	e.policy.closed = true // Fence DNS learning and updates before removing any rules.
+	e.policy.Fence()
 	if e.table {
 		// add/delete is idempotent when creation or an earlier deletion timed out.
 		script := fmt.Sprintf("add table inet %s\ndelete table inet %s\nadd table ip %s\ndelete table ip %s\n", e.name, e.name, e.name, e.name)
@@ -154,10 +146,7 @@ func (e *uidPolicyLease) Close(ctx context.Context) error {
 		}
 		e.table = false
 	}
-	// DNS handlers may need policy.mu; join them after releasing it.
-	e.policy.mu.Unlock()
 	e.dns.Close()
-	e.policy.mu.Lock()
 	if err := e.owner.store.Remove(e.record); err != nil {
 		return err
 	}

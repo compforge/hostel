@@ -43,7 +43,7 @@ import (
 	"github.com/qiankunli/hostel/internal/config"
 	hostfacts "github.com/qiankunli/hostel/internal/host/facts"
 	hostfs "github.com/qiankunli/hostel/internal/host/filesystem"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"github.com/qiankunli/hostel/internal/tracing"
 	"github.com/qiankunli/hostel/pkg/mcpproxy"
 )
@@ -107,12 +107,12 @@ func main() {
 	}()
 
 	log.Printf("hostel %s starting", version)
-	ports, err := hostnetwork.NewPortManager(cfg.PortRangeStart, cfg.PortRangeEnd)
+	allocator, err := ports.NewManager(cfg.PortRangeStart, cfg.PortRangeEnd)
 	if err != nil {
 		log.Fatalf("hostel: port configuration: %v", err)
 	}
-	defer ports.Close()
-	_, listener, err := ports.Listen("daemon/http", cfg.Addr)
+	defer allocator.Close()
+	_, listener, err := allocator.Listen("daemon/http", cfg.Addr)
 	if err != nil {
 		log.Fatalf("hostel: HTTP listener: %v", err)
 	}
@@ -142,7 +142,7 @@ func main() {
 	if err := amenities.Register(amenity.NewChromium(amenity.ChromiumConfig{
 		ExecPath: cfg.ChromiumPath, CDPURL: cfg.ChromiumCDPURL,
 		IdleStop: cfg.ChromiumIdleStop, DebugPort: cfg.ChromiumDebugPort,
-		Ports: ports,
+		Ports: allocator,
 	})); err != nil {
 		log.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func main() {
 
 	mgr, err := bed.NewManager(host, cfg.BedsRoot, cfg.ShellPath, iso, amenities, cfg.MaxBeds, st,
 		bed.WithIdentitySelection(identity),
-		bed.WithPillows(ports),
+		bed.WithPillows(allocator),
 		bed.WithConfiguration(cfg.Bed.Configuration),
 	)
 	if err != nil {
@@ -173,7 +173,7 @@ func main() {
 	}
 
 	networks := network.NewConfigured(context.Background(), cfg.Bed.Network)
-	networks.SetPortManager(ports)
+	networks.SetPortManager(allocator)
 	mgr.SetNetworkManager(networks)
 	resources := resource.NewConfigured(cfg.Bed.Resource)
 	mgr.SetResourceTracker(resources)

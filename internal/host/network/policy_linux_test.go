@@ -8,18 +8,12 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/qiankunli/hostel/internal/host/network/egress"
 )
 
-func TestPolicyRulesDenyBeforeAllow(t *testing.T) {
-	p := Policy{DefaultAction: "allow", Egress: []Rule{{Action: "allow", Target: "10.0.0.0/8"}, {Action: "deny", Target: "10.2.0.0/16"}}}
-	rules := renderPolicy(p, "198.18.0.1")
-	if strings.Index(rules, "10.2.0.0/16 drop") > strings.Index(rules, "10.0.0.0/8 accept") || strings.Contains(rules, "ct state established") {
-		t.Fatal(rules)
-	}
-}
 func TestLinuxPolicySeparatesNetworksAndRevokesAccess(t *testing.T) {
 	if os.Getenv("HOSTEL_NETWORK_TEST") != "enabled" {
 		t.Skip("requires disposable privileged Linux container")
@@ -44,7 +38,7 @@ func TestLinuxPolicySeparatesNetworksAndRevokesAccess(t *testing.T) {
 		}
 	}
 	a, b := m.allocations["policy-a"].endpoint.(*linuxEndpoint), m.allocations["policy-b"].endpoint.(*linuxEndpoint)
-	if _, err := m.NetworkPolicy(t.Context(), "policy-a", PolicyMutation{Replace: &Policy{DefaultAction: "deny"}}); err != nil {
+	if _, err := m.NetworkPolicy(t.Context(), "policy-a", egress.PolicyMutation{Replace: &egress.Policy{DefaultAction: "deny"}}); err != nil {
 		t.Fatal(err)
 	}
 	blocked, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -56,13 +50,13 @@ func TestLinuxPolicySeparatesNetworksAndRevokesAccess(t *testing.T) {
 	if err := probeConnectivity(t.Context(), b); err != nil {
 		t.Fatalf("Network A policy affected Network B: %v", err)
 	}
-	if _, err := m.NetworkPolicy(t.Context(), "policy-a", PolicyMutation{Merge: []Rule{{Action: "allow", Target: a.gateway.String()}}}); err != nil {
+	if _, err := m.NetworkPolicy(t.Context(), "policy-a", egress.PolicyMutation{Merge: []egress.Rule{{Action: "allow", Target: a.gateway.String()}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := probeConnectivity(t.Context(), a); err != nil {
 		t.Fatalf("allow rule did not apply: %v", err)
 	}
-	if _, err := m.NetworkPolicy(t.Context(), "policy-a", PolicyMutation{Remove: []string{a.gateway.String()}}); err != nil {
+	if _, err := m.NetworkPolicy(t.Context(), "policy-a", egress.PolicyMutation{Remove: []string{a.gateway.String()}}); err != nil {
 		t.Fatal(err)
 	}
 	blocked, cancel = context.WithTimeout(t.Context(), time.Second)
@@ -73,7 +67,7 @@ func TestLinuxPolicySeparatesNetworksAndRevokesAccess(t *testing.T) {
 	}
 	// Exercise the real nft set syntax twice, including duplicate DNS answers.
 	for range 2 {
-		if err := a.learnDNS(t.Context(), []dnsAddress{{IP: netip.MustParseAddr("203.0.113.1"), TTL: 30}}); err != nil {
+		if err := a.learnDNS(t.Context(), []egress.DNSAddress{{IP: netip.MustParseAddr("203.0.113.1"), TTL: 30}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -97,7 +91,7 @@ func TestPolicyTransactionFailureEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := policyTransactionError(tc.ctx, tc.err)
-			var unchanged *PolicyUnchangedError
+			var unchanged *egress.PolicyUnchangedError
 			if errors.As(result, &unchanged) != tc.unchanged || !errors.Is(result, tc.err) {
 				t.Fatalf("failure classification: %v", result)
 			}

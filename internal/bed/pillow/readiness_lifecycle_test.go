@@ -15,11 +15,11 @@ import (
 
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/executor"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
 func TestReadinessRetainsForwardingConnections(t *testing.T) {
-	m, ports := httpTestManager(t)
+	m, allocator := httpTestManager(t)
 	m.inspectListener = unavailableInspection
 	var unavailable atomic.Bool
 	release := make(chan struct{})
@@ -51,7 +51,7 @@ func TestReadinessRetainsForwardingConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allocations := ports.Status()
+	allocations := allocator.Status()
 	if len(allocations) != 2 {
 		t.Fatalf("expected backend and forwarder allocations: %+v", allocations)
 	}
@@ -71,7 +71,7 @@ func TestReadinessRetainsForwardingConnections(t *testing.T) {
 	if _, err := m.Access(b, "web"); err == nil || m.Ready(b) {
 		t.Fatal("unready pillow admitted access or marked required pillows ready")
 	}
-	currentPorts := ports.Status()
+	currentPorts := allocator.Status()
 	if len(currentPorts) != len(allocations) || !slices.Contains(currentPorts, allocations[0]) || !slices.Contains(currentPorts, allocations[1]) {
 		t.Fatal("readiness replaced allocations")
 	}
@@ -90,12 +90,12 @@ func TestReadinessRetainsForwardingConnections(t *testing.T) {
 func TestTransientObservationsDoNotTerminateExecution(t *testing.T) {
 	m, _ := httpTestManager(t)
 	var mode atomic.Int32
-	m.inspectListener = func(ctx context.Context, pid int, address string) (hostnetwork.ListenerInspection, error) {
+	m.inspectListener = func(ctx context.Context, pid int, address string) (ports.ListenerInspection, error) {
 		switch mode.Load() {
 		case 1:
-			return hostnetwork.ListenerInspection{State: hostnetwork.ListenerAbsent}, nil
+			return ports.ListenerInspection{State: ports.ListenerAbsent}, nil
 		case 2:
-			return hostnetwork.ListenerInspection{}, context.DeadlineExceeded
+			return ports.ListenerInspection{}, context.DeadlineExceeded
 		}
 		return unavailableInspection(ctx, pid, address)
 	}
@@ -165,9 +165,9 @@ func TestActualExitRetainsRestartPolicy(t *testing.T) {
 func TestRuntimeListenerConflictStillEndsExecution(t *testing.T) {
 	m, _ := httpTestManager(t)
 	var foreign atomic.Bool
-	m.inspectListener = func(ctx context.Context, pid int, address string) (hostnetwork.ListenerInspection, error) {
+	m.inspectListener = func(ctx context.Context, pid int, address string) (ports.ListenerInspection, error) {
 		if foreign.Load() {
-			return hostnetwork.ListenerInspection{State: hostnetwork.ListenerForeign}, nil
+			return ports.ListenerInspection{State: ports.ListenerForeign}, nil
 		}
 		return unavailableInspection(ctx, pid, address)
 	}

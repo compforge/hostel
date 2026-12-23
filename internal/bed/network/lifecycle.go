@@ -10,6 +10,7 @@ import (
 	hostel "github.com/qiankunli/hostel/internal"
 	"github.com/qiankunli/hostel/internal/bed"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
 	"github.com/qiankunli/hostel/protocol"
 	"golang.org/x/sync/semaphore"
 )
@@ -20,7 +21,7 @@ type bedAllocation struct {
 	mu         *semaphore.Weighted
 	attachment Attachment
 	policy     hostnetwork.PolicyLease
-	dns        *hostnetwork.DNSMonitor
+	dns        *egress.DNSMonitor
 	dnsStarted time.Time
 	released   bool
 }
@@ -244,7 +245,7 @@ func (m *Manager) updatePolicy(ctx context.Context, b *bed.Bed, a *bedAllocation
 	if previous.Requested != nil {
 		current = FromModel(*previous.Requested)
 	}
-	desired, err := hostnetwork.ApplyMutation(current, mutation)
+	desired, err := egress.ApplyMutation(current, mutation)
 	if err != nil {
 		return protocol.EgressStatus{}, err
 	}
@@ -267,7 +268,7 @@ func (m *Manager) updatePolicy(ctx context.Context, b *bed.Bed, a *bedAllocation
 			return
 		}
 		s.Egress.Diagnostic = operationDiagnostic("policy_update_failed", "update", err)
-		var unchanged *hostnetwork.PolicyUnchangedError
+		var unchanged *egress.PolicyUnchangedError
 		if !errors.As(err, &unchanged) || previous.State != protocol.EgressEnforced {
 			s.Egress.State, s.Egress.Effective = protocol.EgressUnknown, nil
 		}

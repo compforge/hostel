@@ -16,23 +16,23 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/executor"
 	"github.com/qiankunli/hostel/internal/bed/network"
 	"github.com/qiankunli/hostel/internal/bed/pillow"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
 var ErrPillowsConflict = errors.New("bed: cannot change declared pillows")
 
-func WithPillows(ports *hostnetwork.PortManager) ManagerOption {
+func WithPillows(allocator *ports.Manager) ManagerOption {
 	return func(m *Manager) {
-		m.ports = ports
-		m.portMappings = network.NewPortMappings(ports)
+		m.ports = allocator
+		m.portMappings = network.NewPortMappings(allocator)
 		m.pillows = pillow.NewManager(m.portMappings, m.pillowsChanged)
 		m.network.SetPortMappings(m.portMappings)
 	}
 }
 
-func (m *Manager) PortStatus() []hostnetwork.PortStatus {
+func (m *Manager) PortStatus() []ports.Status {
 	if m.ports == nil {
-		return []hostnetwork.PortStatus{}
+		return []ports.Status{}
 	}
 	return m.ports.Status()
 }

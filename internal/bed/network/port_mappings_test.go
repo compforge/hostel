@@ -7,21 +7,21 @@ import (
 	"testing"
 
 	"github.com/qiankunli/hostel/internal/bed"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
 func TestPortMappingModesAndOwnership(t *testing.T) {
-	ports, err := hostnetwork.NewPortManager(25501, 25600)
+	allocator, err := ports.NewManager(25501, 25600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if len(ports.Status()) != 0 {
-			t.Errorf("leaked ports: %+v", ports.Status())
+		if len(allocator.Status()) != 0 {
+			t.Errorf("leaked ports: %+v", allocator.Status())
 		}
-		_ = ports.Close()
+		_ = allocator.Close()
 	})
-	mappings := NewPortMappings(ports)
+	mappings := NewPortMappings(allocator)
 	makeBed := func(name string) *bed.Bed {
 		return bed.New(name, "", bed.Spec{Pillows: []bed.PillowSpec{{Name: "web", Ports: []bed.PillowPort{{Name: "http", Dynamic: true, Publish: true}}}}})
 	}
@@ -92,17 +92,17 @@ func TestRequiredAndUnpublishedPorts(t *testing.T) {
 	}
 	defer listener.Close()
 	port := listener.Addr().(*net.TCPAddr).Port
-	ports, err := hostnetwork.NewPortManager(25601, 25700)
+	allocator, err := ports.NewManager(25601, 25700)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ports.Close()
-	mappings := NewPortMappings(ports)
+	defer allocator.Close()
+	mappings := NewPortMappings(allocator)
 	b := bed.New("fixed", "", bed.Spec{Pillows: []bed.PillowSpec{{Name: "server", Ports: []bed.PillowPort{{Name: "fixed", ContainerPort: port}}}}})
-	if _, err := mappings.Reserve(b, "fixed", "server", "", "127.0.0.1"); !errors.Is(err, hostnetwork.ErrPortsExhausted) {
+	if _, err := mappings.Reserve(b, "fixed", "server", "", "127.0.0.1"); !errors.Is(err, ports.ErrExhausted) {
 		t.Fatalf("required port silently changed: %v", err)
 	}
-	if len(ports.Status()) != 0 {
+	if len(allocator.Status()) != 0 {
 		t.Fatal("failed allocation leaked")
 	}
 	b = bed.New("internal", "", bed.Spec{Pillows: []bed.PillowSpec{{Name: "worker", Ports: []bed.PillowPort{{Name: "internal", Dynamic: true}}}}})

@@ -1,4 +1,4 @@
-package network
+package ports
 
 import (
 	"context"
@@ -116,12 +116,12 @@ func TestReserveSkipsExternalListener(t *testing.T) {
 	}
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
-	m, err := NewPortManager(port, min(port+10, 65535))
+	m, err := NewManager(port, min(port+10, 65535))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if _, err := m.Reserve("fixed", "", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); !errors.Is(err, ErrPortsExhausted) {
+	if _, err := m.Reserve("fixed", "", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); !errors.Is(err, ErrExhausted) {
 		t.Fatalf("fixed occupied=%v", err)
 	}
 	a, err := m.Reserve("service", "", "127.0.0.1:0")

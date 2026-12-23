@@ -1,4 +1,4 @@
-package network
+package ports
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 )
 
 func TestPortsShareConflictDomainAndExactOwner(t *testing.T) {
-	m, err := NewPortManager(24000, 24001)
+	m, err := NewManager(24000, 24001)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestPortsShareConflictDomainAndExactOwner(t *testing.T) {
 	if service.Port() != 24001 {
 		t.Fatalf("service reused amenity port: %d", service.Port())
 	}
-	if _, err := m.Reserve("daemon/http", "", "[::]:24000"); !errors.Is(err, ErrPortsExhausted) {
+	if _, err := m.Reserve("daemon/http", "", "[::]:24000"); !errors.Is(err, ErrExhausted) {
 		t.Fatalf("dual-stack conflict: %v", err)
 	}
 	private, err := m.Reserve("bed/b/service/web", "bed-b-netns", "0.0.0.0:24000")
@@ -48,7 +48,7 @@ func TestPortsShareConflictDomainAndExactOwner(t *testing.T) {
 }
 
 func TestPortsConcurrentCandidatesAreUnique(t *testing.T) {
-	m, _ := NewPortManager(24000, 24099)
+	m, _ := NewManager(24000, 24099)
 	defer m.Close()
 	var wg sync.WaitGroup
 	addresses := make(chan string, 100)
@@ -73,13 +73,13 @@ func TestPortsConcurrentCandidatesAreUnique(t *testing.T) {
 		}
 		seen[address] = true
 	}
-	if _, err := m.Reserve("overflow", "", "0.0.0.0:0"); !errors.Is(err, ErrPortsExhausted) {
+	if _, err := m.Reserve("overflow", "", "0.0.0.0:0"); !errors.Is(err, ErrExhausted) {
 		t.Fatalf("exhaustion: %v", err)
 	}
 }
 
 func TestPortsListenerIsKernelReservation(t *testing.T) {
-	m, _ := NewPortManager(24000, 24100)
+	m, _ := NewManager(24000, 24100)
 	defer m.Close()
 	a, ln, err := m.Listen("daemon/http", "127.0.0.1:0")
 	if err != nil {

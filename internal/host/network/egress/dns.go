@@ -1,4 +1,4 @@
-package network
+package egress
 
 import (
 	"context"
@@ -7,40 +7,56 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
-	"syscall"
 	"time"
 
 	"codeberg.org/miekg/dns"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"github.com/qiankunli/hostel/protocol"
 )
 
-// dnsForwarder preserves the carrier's DNS (including Docker's loopback DNS)
+// DNSForwarder preserves the carrier's DNS (including Docker's loopback DNS)
 // without exposing its network namespace to isolated processes. All requests are
 // bounded by a common concurrency limit and timeout; this is not a DNS cache.
-type dnsForwarder struct {
-	monitor    DNSMonitor
-	ports      *PortManager
-	owner      string
-	allocation *PortAllocation
-	policy     *policyControl
-	address    string
-	upstreams  []string
-	udp        *net.UDPConn
-	tcp        net.Listener
-	slots      chan struct{}
-	stop       context.CancelFunc
-	wg         sync.WaitGroup
+type DNSForwarder struct {
+	monitor   DNSMonitor
+	config    DNSConfig
+	listeners *ports.Pair
+	policy    *Controller
+	slots     chan struct{}
+	stop      context.CancelFunc
+	wg        sync.WaitGroup
 }
 
-func newDNSForwarder(address string, upstreams []string) *dnsForwarder {
-	return &dnsForwarder{address: net.JoinHostPort(address, "53"), upstreams: upstreams, slots: make(chan struct{}, 64)}
+type DNSConfig struct {
+	Listen    string
+	Mode      string
+	Upstreams []string
+	Ports     *ports.Manager
+	Owner     string
 }
-func (d *dnsForwarder) Start() error {
-	if err := d.bindListeners(); err != nil {
-		return err
+
+func NewDNSForwarder(cfg DNSConfig, policy *Controller) *DNSForwarder {
+	d := &DNSForwarder{config: cfg, policy: policy, slots: make(chan struct{}, 64)}
+	d.monitor.status.Mode = cfg.Mode
+	return d
+}
+
+func (d *DNSForwarder) DNSMonitor() *DNSMonitor { return &d.monitor }
+
+// Addr returns the bound resolver endpoint after Start succeeds.
+func (d *DNSForwarder) Addr() netip.AddrPort {
+	return d.listeners.UDP.LocalAddr().(*net.UDPAddr).AddrPort()
+}
+
+func (d *DNSForwarder) Start() error {
+	pair, err := ports.ListenPair(d.config.Ports, d.config.Owner, d.config.Listen)
+	if err != nil {
+		return fmt.Errorf("network: DNS %w", err)
 	}
-	d.monitor.settings = DNSSettings{Listen: d.address, Upstreams: d.upstreams, ConcurrencyLimit: cap(d.slots), TimeoutMS: dnsTimeout.Milliseconds()}
+	d.listeners = pair
+	d.monitor.settings = DNSSettings{Listen: d.Addr().String(), Upstreams: d.config.Upstreams, ConcurrencyLimit: cap(d.slots), TimeoutMS: dnsTimeout.Milliseconds()}
 	d.monitor.setState(protocol.DNSListening)
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stop = cancel
@@ -50,77 +66,25 @@ func (d *dnsForwarder) Start() error {
 	return nil
 }
 
-// DNS policy publishes one address for both protocols. Keep TCP bound while
-// acquiring UDP so that a successful candidate is owned continuously.
-func (d *dnsForwarder) bindListeners() error {
-	addr, err := net.ResolveUDPAddr("udp4", d.address)
-	if err != nil {
-		return err
-	}
-	attempts := 1
-	if addr.Port == 0 {
-		const maxCandidates = 16
-		attempts = maxCandidates
-		if d.ports != nil {
-			attempts = min(attempts, d.ports.last-d.ports.first+1)
-		}
-	}
-
-	for range attempts {
-		var tcp net.Listener
-		var allocation *PortAllocation
-		if d.ports != nil {
-			allocation, tcp, err = d.ports.Listen(d.owner, d.address)
-		} else {
-			tcp, err = net.Listen("tcp4", d.address)
-		}
-		if err != nil {
-			return fmt.Errorf("network: DNS TCP: %w", err)
-		}
-		candidate := *addr
-		candidate.Port = tcp.Addr().(*net.TCPAddr).Port
-		var udp *net.UDPConn
-		udp, err = net.ListenUDP("udp4", &candidate)
-		if err == nil {
-			d.tcp, d.udp, d.allocation = tcp, udp, allocation
-			d.address = udp.LocalAddr().String()
-			return nil
-		}
-		if allocation != nil {
-			if releaseErr := allocation.Release(); releaseErr != nil {
-				return fmt.Errorf("network: release DNS TCP: %w", errors.Join(err, releaseErr))
-			}
-		} else {
-			_ = tcp.Close()
-		}
-		if !errors.Is(err, syscall.EADDRINUSE) {
-			break
-		}
-	}
-	return fmt.Errorf("network: DNS UDP: %w", err)
-}
-
-func (d *dnsForwarder) Close() {
+func (d *DNSForwarder) Close() {
 	if d.stop != nil {
 		d.stop()
 	}
-	if d.udp != nil {
-		_ = d.udp.Close()
-	}
-	if d.tcp != nil {
-		_ = d.tcp.Close()
+	if d.listeners != nil {
+		_ = d.listeners.UDP.Close()
+		_ = d.listeners.TCP.Close()
 	}
 	d.wg.Wait()
 	d.monitor.setState(protocol.DNSReleased)
-	if d.allocation != nil {
-		_ = d.allocation.Release()
+	if d.listeners != nil && d.listeners.Allocation != nil {
+		_ = d.listeners.Allocation.Release()
 	}
 }
-func (d *dnsForwarder) serveUDP(ctx context.Context) {
+func (d *DNSForwarder) serveUDP(ctx context.Context) {
 	defer d.monitor.setState(protocol.DNSUnknown)
 	for {
 		buf := make([]byte, 65535)
-		n, peer, err := d.udp.ReadFromUDP(buf)
+		n, peer, err := d.listeners.UDP.ReadFromUDP(buf)
 		if err != nil {
 			return
 		}
@@ -138,16 +102,16 @@ func (d *dnsForwarder) serveUDP(ctx context.Context) {
 			defer d.wg.Done()
 			defer func() { <-d.slots }()
 			d.handle(ctx, q, buf[:n], func(response []byte) error {
-				_, err := d.udp.WriteToUDP(response, peer)
+				_, err := d.listeners.UDP.WriteToUDP(response, peer)
 				return err
 			})
 		}()
 	}
 }
-func (d *dnsForwarder) serveTCP(ctx context.Context) {
+func (d *DNSForwarder) serveTCP(ctx context.Context) {
 	defer d.monitor.setState(protocol.DNSUnknown)
 	for {
-		conn, err := d.tcp.Accept()
+		conn, err := d.listeners.TCP.Accept()
 		if err != nil {
 			return
 		}
@@ -191,13 +155,13 @@ func (d *dnsForwarder) serveTCP(ctx context.Context) {
 	}
 }
 
-func (d *dnsForwarder) received() {
+func (d *DNSForwarder) received() {
 	d.monitor.mu.Lock()
 	d.monitor.status.Stats.Received++
 	d.monitor.mu.Unlock()
 }
 
-func (d *dnsForwarder) handle(ctx context.Context, q *dnsQuery, payload []byte, write func([]byte) error) {
+func (d *DNSForwarder) handle(ctx context.Context, q *dnsQuery, payload []byte, write func([]byte) error) {
 	upstream := func() ([]byte, error) { return d.exchangeUpstream(ctx, q, payload) }
 	var response []byte
 	var err error
@@ -229,7 +193,7 @@ func (d *dnsForwarder) handle(ctx context.Context, q *dnsQuery, payload []byte, 
 	}
 }
 
-func (d *dnsForwarder) exchangeUpstream(ctx context.Context, q *dnsQuery, payload []byte) ([]byte, error) {
+func (d *DNSForwarder) exchangeUpstream(ctx context.Context, q *dnsQuery, payload []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
 	defer cancel()
 	d.monitor.mu.Lock()
@@ -237,12 +201,12 @@ func (d *dnsForwarder) exchangeUpstream(ctx context.Context, q *dnsQuery, payloa
 	d.monitor.mu.Unlock()
 	var last error
 	deadline, _ := ctx.Deadline()
-	for _, address := range d.upstreams {
+	for _, address := range d.config.Upstreams {
 		// Keep attribution on the last resolver with time left to perform I/O.
 		if ctx.Err() == nil && time.Now().Before(deadline) {
 			q.Upstream = address
 		}
-		result, err := dnsExchange(ctx, q.Protocol, address, payload)
+		result, err := ExchangeDNS(ctx, q.Protocol, address, payload)
 		if err == nil {
 			return result, nil
 		}
@@ -256,7 +220,7 @@ func (d *dnsForwarder) exchangeUpstream(ctx context.Context, q *dnsQuery, payloa
 	}
 	return nil, last
 }
-func dnsExchange(ctx context.Context, protocol, address string, payload []byte) ([]byte, error) {
+func ExchangeDNS(ctx context.Context, protocol, address string, payload []byte) ([]byte, error) {
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, protocol, address)
 	if err != nil {
 		return nil, err

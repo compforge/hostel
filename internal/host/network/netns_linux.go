@@ -21,6 +21,8 @@ import (
 	"github.com/qiankunli/go-stdx/randx"
 	hostel "github.com/qiankunli/hostel/internal"
 	"github.com/qiankunli/hostel/internal/host/facts"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	hostprivilege "github.com/qiankunli/hostel/internal/host/privilege"
 	"golang.org/x/sys/unix"
 )
@@ -29,7 +31,7 @@ type linuxBackend struct {
 	publicGID       int
 	mtu             int
 	store           *AllocationStore
-	ports           *PortManager
+	ports           *ports.Manager
 	mu              sync.Mutex
 	ip, nft         string
 	prefix          string
@@ -43,8 +45,8 @@ type linuxEndpoint struct {
 	owner                            *linuxBackend
 	name, link, peer                 string
 	gateway, address                 netip.Addr
-	dns                              *dnsForwarder
-	policy                           *policyControl
+	dns                              *egress.DNSForwarder
+	policy                           *egress.Controller
 	namespace, device, table, config bool
 	record                           *allocationRecord
 }
@@ -85,11 +87,11 @@ func checkNetworkCapabilities(privateNetNS bool) error {
 	return nil
 }
 
-func probeBackendWithStore(ctx context.Context, store *AllocationStore, mtu, publicGID int, ports ...*PortManager) (backend, Probe) {
+func probeBackendWithStore(ctx context.Context, store *AllocationStore, mtu, publicGID int, allocator ...*ports.Manager) (backend, Probe) {
 	probe := Probe{Stage: "tools", Cause: hostel.CauseCarrier}
 	b := &linuxBackend{publicGID: publicGID, mtu: mtu, store: store, prefix: "hn" + randx.Hex(4), endpoints: make(map[string]*linuxEndpoint)}
-	if len(ports) > 0 {
-		b.ports = ports[0]
+	if len(allocator) > 0 {
+		b.ports = allocator[0]
 	}
 	var err error
 	for _, tool := range []struct {
@@ -280,12 +282,12 @@ func (e *linuxEndpoint) create(ctx context.Context) error {
 	if err := e.prepareResolverDir(dir); err != nil {
 		return fmt.Errorf("prepare resolver directory %s for public gid %d: %w", dir, b.publicGID, err)
 	}
-	e.dns = newDNSForwarder(e.gateway.String(), b.resolvers)
-	e.dns.ports = b.ports
-	e.dns.owner = "network/" + e.name + "/dns"
-	e.policy = &policyControl{current: Policy{DefaultAction: "allow"}, apply: e.applyPolicy, learn: e.learnDNS}
-	e.dns.policy = e.policy
-	e.dns.monitor.status.Mode = "gateway"
+	initial := egress.Policy{DefaultAction: "allow"}
+	e.policy = egress.NewController(initial, e.applyPolicy, e.learnDNS)
+	e.dns = egress.NewDNSForwarder(egress.DNSConfig{
+		Listen: net.JoinHostPort(e.gateway.String(), "53"), Mode: "gateway", Upstreams: b.resolvers,
+		Ports: b.ports, Owner: "network/" + e.name + "/dns",
+	}, e.policy)
 	if err := os.WriteFile(filepath.Join(dir, "resolv.conf"), []byte("nameserver "+e.gateway.String()+"\n"+b.resolverOptions), 0644); err != nil {
 		return err
 	}
@@ -312,7 +314,7 @@ func (e *linuxEndpoint) create(ctx context.Context) error {
 	if _, err := run(ctx, e.rules(), b.nft, "-f", "-"); err != nil {
 		return fmt.Errorf("install network filter and IPv4 NAT: %w", err)
 	}
-	if err := e.applyPolicy(ctx, e.policy.current); err != nil {
+	if err := e.applyPolicy(ctx, initial); err != nil {
 		return err
 	}
 	if err := e.dns.Start(); err != nil {
@@ -357,16 +359,14 @@ func (e *linuxEndpoint) ResolverPath() string {
 
 func (e *linuxEndpoint) Address() string { return e.address.String() }
 
-func (e *linuxEndpoint) DNSMonitor() *DNSMonitor { return &e.dns.monitor }
+func (e *linuxEndpoint) DNSMonitor() *egress.DNSMonitor { return e.dns.DNSMonitor() }
 
 func (e *linuxEndpoint) Close(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var err error
 	if e.policy != nil {
-		e.policy.mu.Lock()
-		e.policy.closed = true
-		e.policy.mu.Unlock()
+		e.policy.Fence()
 	}
 	if e.dns != nil {
 		e.dns.Close()
@@ -466,7 +466,7 @@ func probeConnectivity(ctx context.Context, ep endpoint) error {
 	var listener net.Listener
 	var err error
 	if e, ok := ep.(*linuxEndpoint); ok && e.owner.ports != nil {
-		var allocation *PortAllocation
+		var allocation *ports.Allocation
 		allocation, listener, err = e.owner.ports.Listen("network/"+e.name+"/probe", net.JoinHostPort(ep.Gateway(), "0"))
 		if err == nil {
 			defer allocation.Release()

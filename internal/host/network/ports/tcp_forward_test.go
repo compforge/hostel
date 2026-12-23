@@ -1,4 +1,4 @@
-package network
+package ports
 
 import (
 	"io"
@@ -21,7 +21,7 @@ func TestPublishedEndpointForwardsAndClosesExistingConnections(t *testing.T) {
 		defer conn.Close()
 		_, _ = io.Copy(conn, conn)
 	}()
-	ports, _ := NewPortManager(24200, 24300)
+	ports, _ := NewManager(24200, 24300)
 	defer ports.Close()
 	f, err := NewTCPForwarder(ports, "bed/service/publish", backend.Addr().String())
 	if err != nil {

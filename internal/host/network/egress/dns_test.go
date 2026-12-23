@@ -1,4 +1,4 @@
-package network
+package egress
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"github.com/qiankunli/hostel/protocol"
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -112,11 +113,9 @@ func testDNSForwarding(t *testing.T, query, response []byte, code dnsmessage.RCo
 			_, _ = c.Write(append(size[:], response...))
 		}
 	}()
-	d := newDNSForwarder("127.0.0.1", []string{tcp.Addr().String()})
-	d.address = "127.0.0.1:0"
-	d.policy = newPolicyForTest()
+	d := NewDNSForwarder(DNSConfig{Listen: "127.0.0.1:0", Upstreams: []string{tcp.Addr().String()}}, newPolicyForTest())
 	d.policy.current = Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "api.example.com"}}}
-	d.policy.learn = func(context.Context, []dnsAddress) error {
+	d.policy.learn = func(context.Context, []DNSAddress) error {
 		t.Error("unexpected DNS authorization")
 		return nil
 	}
@@ -137,16 +136,16 @@ func testDNSForwarding(t *testing.T, query, response []byte, code dnsmessage.RCo
 		}
 		settings := d.monitor.Settings()
 		settings.Upstreams[0] = "mutated"
-		if d.monitor.Settings().Upstreams[0] != tcp.Addr().String() {
-			t.Fatal("upstreams not detached")
+		if settings.Listen != d.Addr().String() || d.monitor.Settings().Upstreams[0] != tcp.Addr().String() {
+			t.Fatal("unexpected DNS settings")
 		}
 	}()
 	if got := d.monitor.Snapshot().State; got != protocol.DNSListening {
 		t.Fatalf("bound state: %q", got)
 	}
-	for _, tc := range []struct{ protocol, address string }{{"udp", d.udp.LocalAddr().String()}, {"tcp", d.tcp.Addr().String()}} {
+	for _, tc := range []struct{ protocol, address string }{{"udp", d.listeners.UDP.LocalAddr().String()}, {"tcp", d.listeners.TCP.Addr().String()}} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		got, err := dnsExchange(ctx, tc.protocol, tc.address, query)
+		got, err := ExchangeDNS(ctx, tc.protocol, tc.address, query)
 		cancel()
 		if err != nil {
 			t.Fatalf("%s: %v", tc.protocol, err)
@@ -191,13 +190,12 @@ func TestDNSPortPairConflict(t *testing.T) {
 		{"retry", "127.0.0.1:0", first + 16, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ports, err := NewPortManager(first, tc.last)
+			allocator, err := ports.NewManager(first, tc.last)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer ports.Close()
-			d := newDNSForwarder("127.0.0.1", nil)
-			d.address, d.owner, d.ports = tc.address, "test/dns", ports
+			defer allocator.Close()
+			d := NewDNSForwarder(DNSConfig{Listen: tc.address, Owner: "test/dns", Ports: allocator}, nil)
 			err = d.Start()
 			if err == nil {
 				defer d.Close()
@@ -206,13 +204,13 @@ func TestDNSPortPairConflict(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				bound := d.udp.LocalAddr().(*net.UDPAddr).Port
-				if bound <= first || bound > tc.last || d.address != d.tcp.Addr().String() ||
-					d.address != d.udp.LocalAddr().String() || len(ports.Status()) != 1 {
-					t.Fatalf("inconsistent DNS listeners: udp=%v tcp=%v allocations=%v", d.udp.LocalAddr(), d.tcp.Addr(), ports.Status())
+				bound := d.listeners.UDP.LocalAddr().(*net.UDPAddr).Port
+				if bound <= first || bound > tc.last || d.Addr().String() != d.listeners.TCP.Addr().String() ||
+					d.Addr().String() != d.listeners.UDP.LocalAddr().String() || len(allocator.Status()) != 1 {
+					t.Fatalf("inconsistent DNS listeners: udp=%v tcp=%v allocations=%v", d.listeners.UDP.LocalAddr(), d.listeners.TCP.Addr(), allocator.Status())
 				}
-			} else if !errors.Is(err, syscall.EADDRINUSE) || len(ports.Status()) != 0 {
-				t.Fatalf("expected UDP conflict without allocation: err=%v allocations=%v", err, ports.Status())
+			} else if !errors.Is(err, syscall.EADDRINUSE) || len(allocator.Status()) != 0 {
+				t.Fatalf("expected UDP conflict without allocation: err=%v allocations=%v", err, allocator.Status())
 			}
 			probe, err := net.Listen("tcp4", blocker.LocalAddr().String())
 			if err != nil {

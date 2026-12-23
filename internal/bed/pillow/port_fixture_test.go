@@ -5,11 +5,11 @@ import (
 
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/network"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
-func newTestManager(ports *hostnetwork.PortManager, changed func(*bed.Bed)) *Manager {
-	return NewManager(network.NewPortMappings(ports), changed)
+func newTestManager(allocator *ports.Manager, changed func(*bed.Bed)) *Manager {
+	return NewManager(network.NewPortMappings(allocator), changed)
 }
 func newPillowTestBed(name string, id bed.ID, spec bed.Spec) *bed.Bed {
 	spec.Pillows = bed.ClonePillows(spec.Pillows)

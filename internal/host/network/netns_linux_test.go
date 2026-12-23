@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/qiankunli/hostel/internal/host/network/egress"
 )
 
 // Opt-in because this exercises real namespaces/firewall state. Run in a
@@ -112,7 +114,7 @@ func testLinuxNetwork(t *testing.T, mtu int) {
 		t.Fatal("Networks share a netns")
 	}
 	// Deny a fixture name locally to exercise the gateway without external DNS.
-	if _, err := m.NetworkPolicy(t.Context(), "a", PolicyMutation{Replace: &Policy{DefaultAction: "allow", Egress: []Rule{{Action: "deny", Target: "allowed.test"}}}}); err != nil {
+	if _, err := m.NetworkPolicy(t.Context(), "a", egress.PolicyMutation{Replace: &egress.Policy{DefaultAction: "allow", Egress: []egress.Rule{{Action: "deny", Target: "allowed.test"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	a := m.allocations["a"]

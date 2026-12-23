@@ -13,6 +13,8 @@ import (
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/tool"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"github.com/qiankunli/hostel/protocol"
 )
 
@@ -32,14 +34,14 @@ func networkProbe(p hostnetwork.Probe) protocol.NetworkProbe {
 // These protocol types are shared with the network mechanism; Bed model
 // conversion and enforcement scope remain owned here.
 type Attachment = hostnetwork.Attachment
-type Policy = hostnetwork.Policy
-type Rule = hostnetwork.Rule
-type PolicyMutation = hostnetwork.PolicyMutation
+type Policy = egress.Policy
+type Rule = egress.Rule
+type PolicyMutation = egress.PolicyMutation
 
-var ErrUnavailable = hostnetwork.ErrUnavailable
-var ErrInvalidPolicy = hostnetwork.ErrInvalidPolicy
+var ErrUnavailable = egress.ErrUnavailable
+var ErrInvalidPolicy = egress.ErrInvalidPolicy
 
-func NormalizePolicy(p Policy) (Policy, error) { return hostnetwork.NormalizePolicy(p) }
+func NormalizePolicy(p Policy) (Policy, error) { return egress.NormalizePolicy(p) }
 
 type Manager struct {
 	mtuOnce          sync.Once
@@ -48,7 +50,7 @@ type Manager struct {
 	allocationsStore *hostnetwork.AllocationStore
 	portMappings     *PortMappings
 	config           Config
-	ports            *hostnetwork.PortManager
+	ports            *ports.Manager
 	dedicatedUIDs    bool
 	uidPolicies      hostnetwork.UIDPolicyProvider
 	uidProbe         hostnetwork.Probe
@@ -65,10 +67,10 @@ func New(ctx context.Context) *Manager {
 }
 
 // SetPortManager supplies the daemon's allocator before network startup.
-func (m *Manager) SetPortManager(ports *hostnetwork.PortManager) {
-	m.ports = ports
+func (m *Manager) SetPortManager(allocator *ports.Manager) {
+	m.ports = allocator
 	if m.pool != nil {
-		m.pool.SetPortManager(ports)
+		m.pool.SetPortManager(allocator)
 	}
 }
 

@@ -1,6 +1,12 @@
 # 网络管理
 
-`internal/host/network` 提供通用网络 allocation、DNS 与规则执行；Bed Network Manager 负责 Bed 绑定、可选启用策略与状态发布。分层边界见 [领域与 Host 机制](../AGENTS.md#领域与-host-机制)。
+`internal/bed/network` 负责 Bed 绑定、可选启用策略与状态发布。宿主网络机制按资源归属分工。
+
+- `internal/host/network` 管理 netns、veth、NAT 和 UID 策略租约，负责执行内核操作与回收资源。
+- `network/ports` 统一分配端口、绑定同端口的 TCP/UDP 监听器，负责 TCP 转发与监听归属检查。
+- `network/egress` 负责出站策略校验、nft 规则生成、DNS 转发与观测。策略更新和 DNS 动态放行共用同一把锁，防止旧查询结果覆盖新策略。
+
+分层边界见 [领域与 Host 机制](../AGENTS.md#领域与-host-机制)。
 
 ## 理念与边界
 
@@ -189,7 +195,7 @@ Carrier 的 18089 可用，bed_port 与 host_port 都为 18089。dynamic=true �
 
 端口属于当前 execution，重启后必须重新发现，不能将端口当成稳定身份。
 
-`internal/bed/network.PortMappings` 复用 Host PortManager/TCPForwarder，拥有 reserve、publish、
+`internal/bed/network.PortMappings` 复用 `ports.Manager` 和 `ports.TCPForwarder`，拥有 reserve、publish、
 withdraw、release；Pillow 主进程仅负责进程、通用 readiness 和重启，并绑定具体映射句柄。
 准备顺序是网络就绪 → 预留 Bed 端口 → 启动进程 → Pillow 主进程就绪 → 发布 Host 入口。
 没有声明 readinessProbe 时，发布以进程存活为准，不宣称应用已能服务请求。

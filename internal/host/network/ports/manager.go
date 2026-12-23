@@ -1,4 +1,5 @@
-package network
+// Package ports manages listener reservations, forwarding and socket ownership.
+package ports
 
 import (
 	"errors"
@@ -12,38 +13,38 @@ import (
 	"github.com/qiankunli/hostel/protocol"
 )
 
-var ErrPortsExhausted = errors.New("port pool exhausted")
+var ErrExhausted = errors.New("port pool exhausted")
 
-// PortManager owns daemon-wide TCP allocations, not application lifecycles.
+// Manager owns daemon-wide TCP allocations, not application lifecycles.
 // An external candidate is only a logical reservation: the consumer must
 // validate readiness and disclose whether listener ownership was verifiable.
-type PortManager struct {
+type Manager struct {
 	mu                sync.Mutex
 	first, last, next int
 	closed            bool
-	allocations       map[*PortAllocation]struct{}
+	allocations       map[*Allocation]struct{}
 }
 
-type PortStatus = protocol.PortStatus
+type Status = protocol.PortStatus
 
-type PortAllocation struct {
-	manager  *PortManager
-	status   PortStatus
+type Allocation struct {
+	manager  *Manager
+	status   Status
 	host     string
 	port     int
 	listener net.Listener
 }
 
-func NewPortManager(first, last int) (*PortManager, error) {
+func NewManager(first, last int) (*Manager, error) {
 	if first < 1 || last > 65535 || first > last {
 		return nil, fmt.Errorf("invalid port range %d-%d", first, last)
 	}
-	return &PortManager{first: first, last: last, next: first, allocations: make(map[*PortAllocation]struct{})}, nil
+	return &Manager{first: first, last: last, next: first, allocations: make(map[*Allocation]struct{})}, nil
 }
 
 // Reserve accepts literal IP addresses; an empty scope means the carrier
 // network namespace. Port zero chooses from the configured service pool.
-func (m *PortManager) Reserve(owner, scope, address string) (*PortAllocation, error) {
+func (m *Manager) Reserve(owner, scope, address string) (*Allocation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	attempts := 1
@@ -72,10 +73,10 @@ func (m *PortManager) Reserve(owner, scope, address string) (*PortAllocation, er
 			return nil, fmt.Errorf("check candidate listener: %w", err)
 		}
 	}
-	return nil, fmt.Errorf("%w: %s", ErrPortsExhausted, address)
+	return nil, fmt.Errorf("%w: %s", ErrExhausted, address)
 }
 
-func (m *PortManager) reserve(owner, scope, address string) (*PortAllocation, error) {
+func (m *Manager) reserve(owner, scope, address string) (*Allocation, error) {
 	if m.closed {
 		return nil, net.ErrClosed
 	}
@@ -115,11 +116,11 @@ func (m *PortManager) reserve(owner, scope, address string) (*PortAllocation, er
 		if conflict {
 			continue
 		}
-		a := &PortAllocation{manager: m, host: host, port: candidate, status: PortStatus{Owner: owner, Scope: scope, Address: net.JoinHostPort(host, strconv.Itoa(candidate)), State: "reserved"}}
+		a := &Allocation{manager: m, host: host, port: candidate, status: Status{Owner: owner, Scope: scope, Address: net.JoinHostPort(host, strconv.Itoa(candidate)), State: "reserved"}}
 		m.allocations[a] = struct{}{}
 		return a, nil
 	}
-	return nil, fmt.Errorf("%w: %s", ErrPortsExhausted, address)
+	return nil, fmt.Errorf("%w: %s", ErrExhausted, address)
 }
 
 func overlappingHosts(a, b string) bool {
@@ -136,7 +137,7 @@ func overlappingHosts(a, b string) bool {
 }
 
 // Listen owns the kernel reservation continuously; Close via the allocation.
-func (m *PortManager) Listen(owner, address string) (*PortAllocation, net.Listener, error) {
+func (m *Manager) Listen(owner, address string) (*Allocation, net.Listener, error) {
 	resolved, err := net.ResolveTCPAddr("tcp", address)
 	if err != nil {
 		return nil, nil, err
@@ -169,12 +170,12 @@ func (m *PortManager) Listen(owner, address string) (*PortAllocation, net.Listen
 		a.status.State = "listening"
 		return a, ln, nil
 	}
-	return nil, nil, ErrPortsExhausted
+	return nil, nil, ErrExhausted
 }
 
-func (a *PortAllocation) Address() string { return a.status.Address }
-func (a *PortAllocation) Port() int       { return a.port }
-func (a *PortAllocation) Confirm() error {
+func (a *Allocation) Address() string { return a.status.Address }
+func (a *Allocation) Port() int       { return a.port }
+func (a *Allocation) Confirm() error {
 	m := a.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -187,7 +188,7 @@ func (a *PortAllocation) Confirm() error {
 
 // Unconfirm retains desired ownership across an amenity's idle stop without
 // reporting a nonexistent listener as currently bound.
-func (a *PortAllocation) Unconfirm() {
+func (a *Allocation) Unconfirm() {
 	m := a.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -195,7 +196,7 @@ func (a *PortAllocation) Unconfirm() {
 		a.status.State = "reserved"
 	}
 }
-func (a *PortAllocation) Release() error {
+func (a *Allocation) Release() error {
 	m := a.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -210,16 +211,16 @@ func (a *PortAllocation) Release() error {
 	delete(m.allocations, a)
 	return nil
 }
-func (m *PortManager) Status() []PortStatus {
+func (m *Manager) Status() []Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]PortStatus, 0, len(m.allocations))
+	out := make([]Status, 0, len(m.allocations))
 	for a := range m.allocations {
 		out = append(out, a.status)
 	}
 	return out
 }
-func (m *PortManager) Close() error {
+func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closed = true

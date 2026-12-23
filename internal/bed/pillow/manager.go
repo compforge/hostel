@@ -13,9 +13,8 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/configuration"
 	"github.com/qiankunli/hostel/internal/bed/executor"
 	"github.com/qiankunli/hostel/internal/bed/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"github.com/qiankunli/hostel/protocol"
-
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
 )
 
 type Launch struct {
@@ -60,7 +59,7 @@ type Manager struct {
 	closed          bool
 	groups          map[*bed.Bed]*group
 	onChange        func(*bed.Bed)
-	inspectListener func(context.Context, int, string) (hostnetwork.ListenerInspection, error)
+	inspectListener func(context.Context, int, string) (ports.ListenerInspection, error)
 }
 type group struct {
 	mu      sync.Mutex
@@ -81,7 +80,7 @@ type record struct {
 
 func NewManager(mappings *network.PortMappings, onChange func(*bed.Bed)) *Manager {
 	configurations, _ := configuration.NewManager(configuration.Config{})
-	return &Manager{configurations: configurations, mappings: mappings, groups: make(map[*bed.Bed]*group), onChange: onChange, inspectListener: hostnetwork.InspectTCPListener}
+	return &Manager{configurations: configurations, mappings: mappings, groups: make(map[*bed.Bed]*group), onChange: onChange, inspectListener: ports.InspectTCPListener}
 }
 
 // SetConfigurationManager binds the shared configuration domain before Start.

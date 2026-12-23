@@ -11,9 +11,8 @@ import (
 
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/executor"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"github.com/qiankunli/hostel/protocol"
-
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
 )
 
 type fakeRuntime struct {
@@ -135,19 +134,19 @@ func TestExecutorLossRecoversDesiredPillowEvenWithNeverRestart(t *testing.T) {
 }
 
 func TestBedScopedHTTPPillowWithUnavailableInspection(t *testing.T) {
-	ports, err := hostnetwork.NewPortManager(25101, 25200)
+	allocator, err := ports.NewManager(25101, 25200)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newTestManager(ports, nil)
-	m.inspectListener = func(context.Context, int, string) (hostnetwork.ListenerInspection, error) {
-		return hostnetwork.ListenerInspection{State: hostnetwork.ListenerUnavailable, Method: "proc", Reason: "permission_denied"}, nil
+	m := newTestManager(allocator, nil)
+	m.inspectListener = func(context.Context, int, string) (ports.ListenerInspection, error) {
+		return ports.ListenerInspection{State: ports.ListenerUnavailable, Method: "proc", Reason: "permission_denied"}, nil
 	}
 	t.Cleanup(func() {
 		if err := m.Close(context.Background()); err != nil {
 			t.Error(err)
 		}
-		if err := ports.Close(); err != nil {
+		if err := allocator.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -175,7 +174,7 @@ func TestBedScopedHTTPPillowWithUnavailableInspection(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := m.Status(b)[0]
-	if status.Phase != "running" || !status.Ready || status.Restarts != 0 || m.mappings.Status(b)[0].HostPort == 0 || status.Listener.State != hostnetwork.ListenerUnavailable {
+	if status.Phase != "running" || !status.Ready || status.Restarts != 0 || m.mappings.Status(b)[0].HostPort == 0 || status.Listener.State != ports.ListenerUnavailable {
 		t.Fatalf("scoped pillow status = %+v", status)
 	}
 	// Network scope is not reported as process ownership, including steady state.
