@@ -11,8 +11,8 @@ import (
 	"github.com/qiankunli/hostel/protocol"
 )
 
-// DNSStatus reads only allocation-local counters, never the policy lock or the resolver.
-func (m *Manager) DNSStatus(b *bed.Bed) *protocol.DNSStatus {
+// BedStatus adds live counters to the Bed snapshot without taking a policy lock or probing DNS.
+func (m *Manager) BedStatus(b *bed.Bed, status protocol.NetworkStatus) protocol.NetworkStatus {
 	m.hookMu.Lock()
 	a := m.allocations[b]
 	var monitor *hostnetwork.DNSMonitor
@@ -20,11 +20,27 @@ func (m *Manager) DNSStatus(b *bed.Bed) *protocol.DNSStatus {
 		monitor = a.dns
 	}
 	m.hookMu.Unlock()
-	if monitor == nil {
-		return nil
+	if monitor != nil {
+		dns := monitor.Snapshot()
+		status.DNS = &dns
+		return status
 	}
-	s := monitor.Snapshot()
-	return &s
+	// No bound monitor. Do not claim a working listener for an unobserved allocation.
+	dns := protocol.DNSStatus{Mode: "none"}
+	switch status.Egress.State {
+	case protocol.EgressPending:
+		dns.State = protocol.DNSPending
+	case protocol.EgressUnenforced:
+		dns.State = protocol.DNSUnmanaged
+	case protocol.EgressReleased:
+		dns.State = protocol.DNSReleased
+	case protocol.EgressUnknown, protocol.EgressEnforced:
+		dns.State = protocol.DNSUnknown
+	default:
+		return status
+	}
+	status.DNS = &dns
+	return status
 }
 
 func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
@@ -40,18 +56,18 @@ func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
 		log.Printf("network.dns.unmanaged bed=%s id=%s isolation=%s backend=%s reason=no_forwarder", name, id, state.Network.Isolation.Level, backend)
 		return
 	}
-	monitor.SetFailureLogger(func(f protocol.DNSFailure, qname string) {
+	monitor.SetFailureLogger(func(f hostnetwork.DNSFailure, qname string) {
 		logDNSFailure(name, id, backend, f, qname)
 	})
 	m.hookMu.Lock()
 	a.dns = monitor
 	a.dnsStarted = time.Now()
 	m.hookMu.Unlock()
-	s := monitor.Snapshot()
-	log.Printf("network.dns.ready bed=%s id=%s isolation=%s backend=%s uid=%d mode=%s listen=%s upstreams=%v protocols=udp,tcp concurrency_limit=%d timeout_ms=%d", name, id, state.Network.Isolation.Level, backend, state.Privilege.UID, s.Mode, s.Listen, s.Upstreams, s.ConcurrencyLimit, s.TimeoutMS)
+	s := monitor.Settings()
+	log.Printf("network.dns.ready bed=%s id=%s isolation=%s backend=%s uid=%d mode=%s listen=%s upstreams=%v protocols=udp,tcp concurrency_limit=%d timeout_ms=%d", name, id, state.Network.Isolation.Level, backend, state.Privilege.UID, monitor.Snapshot().Mode, s.Listen, s.Upstreams, s.ConcurrencyLimit, s.TimeoutMS)
 }
 
-func logDNSFailure(name, id, backend string, f protocol.DNSFailure, qname string) {
+func logDNSFailure(name, id, backend string, f hostnetwork.DNSFailure, qname string) {
 	level := "WARN"
 	if f.Reason == "nxdomain" {
 		level = "INFO"

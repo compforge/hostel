@@ -81,3 +81,25 @@ func TestFilesystemRealizationWireContract(t *testing.T) {
 		t.Fatal("old response invented realized guarantees", err)
 	}
 }
+
+// +case:id=bed_dns_wire,desc=`Polling Bed detail before and after DNS errors`,expect=`Traffic counters include zeroes, only nonzero errors appear and log context stays out of the response`
+func TestBedDNSWireContract(t *testing.T) {
+	dns := protocol.DNSStatus{Mode: "uid_redirect", State: protocol.DNSListening}
+	for _, tc := range []struct {
+		stats protocol.DNSStats
+		want  string
+	}{
+		{protocol.DNSStats{}, `{"mode":"uid_redirect","state":"listening","stats":{"received":0,"forwarded":0,"replied":0}}`},
+		{protocol.DNSStats{Received: 24, Forwarded: 24, Replied: 16, UpstreamTimeout: 8}, `{"mode":"uid_redirect","state":"listening","stats":{"received":24,"forwarded":24,"replied":16,"upstream_timeout":8}}`},
+	} {
+		dns.Stats = tc.stats
+		raw, err := json.Marshal(dns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want map[string]any
+		if json.Unmarshal(raw, &got) != nil || json.Unmarshal([]byte(tc.want), &want) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("DNS wire: %s, want %s", raw, tc.want)
+		}
+	}
+}

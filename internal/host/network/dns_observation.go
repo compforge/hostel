@@ -12,13 +12,27 @@ import (
 
 const dnsTimeout = 2 * time.Second
 
+// DNSSettings and DNSFailure are log context only. Keep them out of Bed snapshots.
+type DNSSettings struct {
+	Listen           string
+	Upstreams        []string
+	ConcurrencyLimit int
+	TimeoutMS        int64
+}
+
+type DNSFailure struct {
+	Stage, Reason, Protocol, QType, Upstream, RCode string
+	DurationMS                                      int64
+}
+
 // DNSMonitor belongs to one forwarder. Only fixed failure reasons enter the
 // rate limiter. Names are transient and never enter the published snapshot.
 type DNSMonitor struct {
 	mu         sync.Mutex
+	settings   DNSSettings
 	status     protocol.DNSStatus
 	lastLog    map[string]time.Time
-	logFailure func(protocol.DNSFailure, string)
+	logFailure func(DNSFailure, string)
 }
 
 type DNSProvider interface {
@@ -32,7 +46,7 @@ func (a *attachment) DNSMonitor() *DNSMonitor {
 	return nil
 }
 
-func (m *DNSMonitor) SetFailureLogger(logFailure func(protocol.DNSFailure, string)) {
+func (m *DNSMonitor) SetFailureLogger(logFailure func(DNSFailure, string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.logFailure = logFailure
@@ -41,23 +55,30 @@ func (m *DNSMonitor) SetFailureLogger(logFailure func(protocol.DNSFailure, strin
 func (m *DNSMonitor) Snapshot() protocol.DNSStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := m.status
+	return m.status
+}
+
+// Settings is read once when the allocation is bound to its owner.
+func (m *DNSMonitor) Settings() DNSSettings {
+	s := m.settings
 	s.Upstreams = slices.Clone(s.Upstreams)
-	if s.LastFailure != nil {
-		f := *s.LastFailure
-		s.LastFailure = &f
-	}
 	return s
+}
+
+func (m *DNSMonitor) setState(state protocol.DNSState) {
+	m.mu.Lock()
+	m.status.State = state
+	m.mu.Unlock()
 }
 
 type dnsQuery struct {
 	started time.Time
-	protocol.DNSFailure
+	DNSFailure
 	name string
 }
 
 func newDNSQuery(transport string) *dnsQuery {
-	return &dnsQuery{started: time.Now(), DNSFailure: protocol.DNSFailure{Protocol: transport}}
+	return &dnsQuery{started: time.Now(), DNSFailure: DNSFailure{Protocol: transport}}
 }
 
 func (q *dnsQuery) fail(stage, reason string) {
@@ -131,19 +152,18 @@ func (m *DNSMonitor) record(q *dnsQuery) {
 	case "reply":
 		s.ReplyFailed++
 	}
-	f := q.DNSFailure
-	f.Time = time.Now()
-	f.DurationMS = f.Time.Sub(q.started).Milliseconds()
-	m.status.LastFailure = &f
+	now := time.Now()
 	logFailure := m.logFailure
-	if logFailure == nil || f.Time.Sub(m.lastLog[f.Reason]) < time.Minute {
+	if logFailure == nil || now.Sub(m.lastLog[q.Reason]) < time.Minute {
 		m.mu.Unlock()
 		return
 	}
 	if m.lastLog == nil {
 		m.lastLog = make(map[string]time.Time)
 	}
-	m.lastLog[f.Reason] = f.Time
+	m.lastLog[q.Reason] = now
 	m.mu.Unlock()
+	f := q.DNSFailure
+	f.DurationMS = now.Sub(q.started).Milliseconds()
 	logFailure(f, q.name)
 }

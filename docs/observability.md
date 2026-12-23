@@ -103,12 +103,12 @@ bed core
 ### DNS 日志
 
 按 `bed`（调用方名称）和 `id`（本地生命周期 ID）关联 DNS 日志。
-`network.dns.ready` 记录分配后的监听地址、上游、网络模式和并发、超时参数。
+`network.dns.ready` 记录监听地址、上游、网络模式和并发、超时参数。监听地址、上游和限制参数仅写入日志。
 未绑定转发器时记录 `network.dns.unmanaged`。正常释放时，等待转发器退出并写入
 `network.dns.summary`，其中 `dns` 与 [Bed DNS 快照](network.md#bed-dns-观测) 同形，零查询也保留。
 
 `network.dns.query` 对每个 allocation 的每类异常首次记录，之后每分钟最多一次。
-计数与最近异常不受限频影响。按 `stage` 和 `reason` 区分本地策略、上游、地址学习和写回。
+统计计数不受限频影响。单次异常的详情只写日志。按 `stage` 和 `reason` 区分本地策略、上游、地址学习和写回。
 例如 `policy/domain_denied` 和 `upstream/refused` 都会产生 REFUSED。
 搜索后缀展开可产生正常的 NXDOMAIN，因此该类用 INFO，其余用 WARN。单次负响应不能证明应用解析失败。
 

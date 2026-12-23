@@ -55,17 +55,24 @@ func TestDNSFailureSource(t *testing.T) {
 				t.Fatalf("response %v: %v", a, err)
 			}
 			var m DNSMonitor
+			var failure DNSFailure
+			m.SetFailureLogger(func(f DNSFailure, name string) {
+				if name != "api.example.com." {
+					t.Fatalf("logged name: %q", name)
+				}
+				failure = f
+			})
 			m.record(q)
 			s := m.Snapshot()
-			if s.Stats != tc.stats || s.LastFailure == nil || s.LastFailure.Reason != tc.reason || s.LastFailure.QType != "A" || s.LastFailure.RCode == "" {
-				t.Fatalf("status %+v failure %+v", s, s.LastFailure)
+			if s.Stats != tc.stats || failure.Reason != tc.reason || failure.QType != "A" || failure.RCode == "" {
+				t.Fatalf("status %+v failure %+v", s, failure)
 			}
 			raw, err := json.Marshal(s)
 			if err != nil || strings.Contains(string(raw), "example.com") {
 				t.Fatalf("snapshot %s: %v", raw, err)
 			}
-			s.LastFailure.Reason = "changed"
-			if m.Snapshot().LastFailure.Reason != tc.reason {
+			s.Stats = protocol.DNSStats{}
+			if m.Snapshot().Stats != tc.stats {
 				t.Fatal("snapshot aliases monitor")
 			}
 		})
@@ -76,8 +83,8 @@ func TestDNSSamplingPerAllocation(t *testing.T) {
 	var first, second DNSMonitor
 	var logs atomic.Int32
 	for _, m := range []*DNSMonitor{&first, &second} {
-		m.SetFailureLogger(func(f protocol.DNSFailure, name string) {
-			if m.Snapshot().LastFailure == nil || name != "example.test." {
+		m.SetFailureLogger(func(f DNSFailure, name string) {
+			if m.Snapshot().Stats.PolicyDenied == 0 || name != "example.test." {
 				t.Error("missing failure")
 			}
 			logs.Add(1)
@@ -112,21 +119,24 @@ func TestDNSForwarderFailureCounters(t *testing.T) {
 	d.policy = newPolicyForTest()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
+	var logged DNSFailure
+	d.monitor.SetFailureLogger(func(f DNSFailure, _ string) { logged = f })
 	d.handle(ctx, newDNSQuery("udp"), query, func([]byte) error { t.Fatal("timeout wrote a reply"); return nil })
 	s := d.monitor.Snapshot()
-	if s.Stats.UpstreamTimeout != 1 || s.Stats.Forwarded != 1 || s.LastFailure.Upstream != silent.LocalAddr().String() {
+	if s.Stats.UpstreamTimeout != 1 || s.Stats.Forwarded != 1 || logged.Reason != "timeout" || logged.Upstream != silent.LocalAddr().String() {
 		t.Fatalf("timeout %+v", s)
 	}
 	d.policy.current.DefaultAction = "deny"
 	written := false
-	d.monitor.SetFailureLogger(func(protocol.DNSFailure, string) {
+	d.monitor.SetFailureLogger(func(f DNSFailure, _ string) {
+		logged = f
 		if !written {
 			t.Error("logged before writing response")
 		}
 	})
 	d.handle(t.Context(), newDNSQuery("tcp"), query, func([]byte) error { written = true; return errors.New("closed") })
 	s = d.monitor.Snapshot()
-	if s.Stats.PolicyDenied != 1 || s.Stats.ReplyFailed != 1 || s.Stats.Replied != 0 || s.LastFailure.Reason != "write_failed" {
+	if s.Stats.PolicyDenied != 1 || s.Stats.ReplyFailed != 1 || s.Stats.Replied != 0 || logged.Reason != "write_failed" {
 		t.Fatalf("write %+v", s)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // dnsForwarder preserves the carrier's DNS (including Docker's loopback DNS)
@@ -37,10 +39,8 @@ func (d *dnsForwarder) Start() error {
 	if err := d.bindListeners(); err != nil {
 		return err
 	}
-	d.monitor.status.ConcurrencyLimit = cap(d.slots)
-	d.monitor.status.TimeoutMS = dnsTimeout.Milliseconds()
-	d.monitor.status.Listen = d.address
-	d.monitor.status.Upstreams = d.upstreams
+	d.monitor.settings = DNSSettings{Listen: d.address, Upstreams: d.upstreams, ConcurrencyLimit: cap(d.slots), TimeoutMS: dnsTimeout.Milliseconds()}
+	d.monitor.setState(protocol.DNSListening)
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stop = cancel
 	d.wg.Add(2)
@@ -110,11 +110,13 @@ func (d *dnsForwarder) Close() {
 		_ = d.tcp.Close()
 	}
 	d.wg.Wait()
+	d.monitor.setState(protocol.DNSReleased)
 	if d.allocation != nil {
 		_ = d.allocation.Release()
 	}
 }
 func (d *dnsForwarder) serveUDP(ctx context.Context) {
+	defer d.monitor.setState(protocol.DNSUnknown)
 	for {
 		buf := make([]byte, 65535)
 		n, peer, err := d.udp.ReadFromUDP(buf)
@@ -142,6 +144,7 @@ func (d *dnsForwarder) serveUDP(ctx context.Context) {
 	}
 }
 func (d *dnsForwarder) serveTCP(ctx context.Context) {
+	defer d.monitor.setState(protocol.DNSUnknown)
 	for {
 		conn, err := d.tcp.Accept()
 		if err != nil {

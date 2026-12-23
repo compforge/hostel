@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/qiankunli/hostel/protocol"
 )
 
 func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
@@ -59,14 +61,18 @@ func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
 			return
 		}
 		s := d.monitor.Snapshot()
-		if s.Stats.Received != 2 || s.Stats.Forwarded != 2 || s.Stats.Replied != 2 || s.LastFailure != nil {
+		if s.Stats.Received != 2 || s.Stats.Forwarded != 2 || s.Stats.Replied != 2 || s.State != protocol.DNSReleased {
 			t.Fatalf("successful exchanges: %+v", s)
 		}
-		s.Upstreams[0] = "mutated"
-		if d.monitor.Snapshot().Upstreams[0] != tcp.Addr().String() {
+		settings := d.monitor.Settings()
+		settings.Upstreams[0] = "mutated"
+		if d.monitor.Settings().Upstreams[0] != tcp.Addr().String() {
 			t.Fatal("upstreams not detached")
 		}
 	}()
+	if got := d.monitor.Snapshot().State; got != protocol.DNSListening {
+		t.Fatalf("bound state: %q", got)
+	}
 	for _, tc := range []struct{ protocol, address string }{{"udp", d.udp.LocalAddr().String()}, {"tcp", d.tcp.Addr().String()}} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		payload := []byte{12, 34, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}

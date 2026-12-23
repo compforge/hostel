@@ -45,8 +45,7 @@ func (o statusObserver) BedStatus(b *bed.Bed, lifecycle manager.BedStatus) proto
 	report.Isolation = bed.SummarizeRoom(state.Filesystem.Room, state.Network.Isolation.Room)
 	report.Subsystems.Filesystem = state.Filesystem.FilesystemStatus
 	report.Subsystems.Privilege = state.Privilege
-	report.Subsystems.Network = state.Network
-	report.Subsystems.Network.DNS = o.beds.DNSStatus(b)
+	report.Subsystems.Network = o.beds.BedNetworkStatus(b, state.Network)
 	report.Subsystems.Store = state.Store
 	report.Subsystems.Executor = state.Executor
 	report.Subsystems.Resource = state.Resource

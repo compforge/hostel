@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -84,7 +85,7 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 		if n.Isolation.Level != expectedLevel || n.Egress.Backend != expectedBackend || n.Egress.State != protocol.EgressEnforced || n.Egress.Effective == nil || n.Egress.Effective.DefaultAction != action || n.Egress.Requested == nil || n.Egress.Requested.DefaultAction != action || n.Egress.Diagnostic != nil {
 			t.Fatalf("network status: %+v", n)
 		}
-		if n.DNS == nil || n.DNS.Listen == "" || len(n.DNS.Upstreams) == 0 || (shared && n.DNS.Mode != "uid_redirect") || (!shared && n.DNS.Mode != "gateway") {
+		if n.DNS == nil || n.DNS.State != protocol.DNSListening || (shared && n.DNS.Mode != "uid_redirect") || (!shared && n.DNS.Mode != "gateway") {
 			t.Fatalf("missing DNS allocation: %+v", n.DNS)
 		}
 		if shared && (n.Isolation.Room != protocol.Dorm || n.Isolation.Diagnostic == nil || n.Isolation.Diagnostic.Stage != "forwarding") {
@@ -123,8 +124,19 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 	}
 	must2xx(t, "DNS observation", detailResponse)
 	dns := denied.Status.Subsystems.Network.DNS
-	if dns == nil || dns.Stats.PolicyDenied == 0 || dns.Stats.Replied == 0 || dns.LastFailure == nil || dns.LastFailure.Reason != "domain_denied" || dns.LastFailure.RCode != "REFUSED" {
+	if dns == nil || dns.Stats.PolicyDenied == 0 || dns.Stats.Replied == 0 || dns.State != protocol.DNSListening {
 		t.Fatalf("expected DNS policy refusal: %+v", dns)
+	}
+	// The polling endpoints must not inherit per-Bed counters from Bed detail.
+	for _, path := range []string{"/v1/status", "/v1/beds"} {
+		response, err := c.json(t.Context(), http.MethodGet, path, "", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		must2xx(t, path, response)
+		if bytes.Contains(response.Body, []byte(`"policy_denied"`)) {
+			t.Fatalf("%s leaked per-Bed DNS counters", path)
+		}
 	}
 	ip := netip.MustParseAddr("127.0.0.1")
 	var response httpResult
