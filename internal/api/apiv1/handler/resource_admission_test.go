@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/qiankunli/hostel/internal/bed/resource"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 type rejectingResourceAdmission struct{}
@@ -31,13 +32,13 @@ func (rejectingResourceAdmission) Check() resource.AdmissionDecision {
 }
 
 func (rejectingResourceAdmission) Report() resource.AdmissionReport {
-	return resource.AdmissionReport{
+	return resource.AdmissionReport{MemoryPressure: true, ResourceAdmission: protocol.ResourceAdmission{
 		Enabled: true, Available: true, Accepting: false,
 		MemoryPressureThresholdPercent: 80, MemoryThresholdPercent: 90, MemoryCurrentBytes: 950, MemoryLimitBytes: 1000,
-		MemoryUsagePercent: 95, MemoryAvailable: true, MemoryPressure: true,
+		MemoryUsagePercent: 95, MemoryAvailable: true,
 		Reason:    "carrier memory usage 95.0% reached 90% admission threshold",
 		SampledAt: time.Unix(100, 0),
-	}
+	}}
 }
 
 func TestResourcePressureBackpressureAndReporting(t *testing.T) {

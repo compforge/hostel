@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/qiankunli/hostel/internal/bed"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 const maxValueBytes = 65536
@@ -32,18 +33,8 @@ func (c Config) Validate() error {
 	return nil
 }
 
-type Report struct {
-	Sources      []SourceStatus `json:"sources"`
-	PreparedBeds int            `json:"prepared_beds"`
-}
-
-// SourceStatus is host evidence, not a guarantee of process isolation or valid values.
-type SourceStatus struct {
-	Name              string    `json:"name"`
-	DirectoryReadable bool      `json:"directory_readable"`
-	Reason            string    `json:"reason"`
-	ObservedAt        time.Time `json:"observed_at,omitzero"`
-}
+type Report = protocol.ConfigurationReport
+type SourceStatus = protocol.ConfigurationSourceStatus
 
 // Manager validates Pillow configuration and resolves values at consumer launch.
 // Resolved values never enter the Bed's persisted Spec.

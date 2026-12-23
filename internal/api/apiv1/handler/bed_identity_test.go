@@ -44,9 +44,7 @@ func TestBedPublicIdentity(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("inventory: %d %s", rec.Code, rec.Body.String())
 	}
-	var inventory struct {
-		Beds []protocol.Bed `json:"beds"`
-	}
+	var inventory protocol.InventoryStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &inventory); err != nil {
 		t.Fatal(err)
 	}

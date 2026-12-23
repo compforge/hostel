@@ -34,6 +34,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/tool"
 	hostfacts "github.com/qiankunli/hostel/internal/host/facts"
 	hostfs "github.com/qiankunli/hostel/internal/host/filesystem"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // Level is a data-isolation guarantee, ordered weakest→strongest.
@@ -126,17 +127,7 @@ func (Stateless) Prepare(context.Context, *bedfs.FS) error { return nil }
 func (Stateless) Release(context.Context, *bedfs.FS) error { return nil }
 func (Stateless) PrivilegedEntry() bool                    { return false }
 
-// ProcessViewReport describes the selected process path view and mapping support.
-// It is separate from the isolation level: a user-space view
-// improves path compatibility but does not add a security boundary.
-type ProcessViewReport struct {
-	// Rootfs means native absolute data paths use the Bed root, with runtime overlays.
-	Rootfs       bool                 `json:"rootfs"`
-	Mode         string               `json:"mode"`
-	Available    bool                 `json:"available"`
-	Reason       string               `json:"reason,omitempty"`
-	PathMappings bedfs.MappingSupport `json:"path_mappings"`
-}
+type ProcessViewReport = protocol.ProcessViewReport
 
 // Report is the boot-time resolution, exposed for capabilities/healthz: the
 // resolution outcome and mechanism-specific probe evidence.
@@ -258,7 +249,7 @@ func Resolve(facts hostfacts.Snapshot, config Config, bedsRoot string) (Isolator
 		report := reports[name]
 		report.Selected = chosen.Name() == name
 		reports[name] = report
-		if err := report.CheckRequired("filesystem." + name); err != nil {
+		if err := tool.CheckRequired("filesystem."+name, report); err != nil {
 			return nil, err
 		}
 	}
@@ -270,7 +261,7 @@ func Resolve(facts hostfacts.Snapshot, config Config, bedsRoot string) (Isolator
 			reason = rawProbeFailure(ptraceProbe)
 		}
 		reports[name] = tool.Describe(policies[name], requirements(name), probe.Attempted || reason != "", probe.Succeeded(), view.Mode == name, reason)
-		if err := reports[name].CheckRequired("filesystem." + name); err != nil {
+		if err := tool.CheckRequired("filesystem."+name, reports[name]); err != nil {
 			return nil, err
 		}
 	}

@@ -787,20 +787,15 @@ func TestBedsCRUD(t *testing.T) {
 func TestCapabilities(t *testing.T) {
 	s := newTestServerWithBed(t)
 	rec := do(t, s, http.MethodGet, "/v1/status", nil, nil)
-	var body struct {
-		Capabilities map[string]any `json:"capabilities"`
-		Subsystems   struct {
-			Store struct {
-				DefaultSync        string `json:"default_sync"`
-				TransferInstanceID string `json:"transfer_instance_id"`
-			} `json:"store"`
-		} `json:"subsystems"`
-	}
+	var body protocol.InstanceStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
 	caps := body.Capabilities
-	if caps["bed_pillows"] != true || caps["network_policy"] != true || caps["volume_persistence"] != true || caps["transfer_syncs"] == nil {
+	if body.SchemaVersion != protocol.StatusSchemaVersion || body.Instance == nil || body.Subsystems.Resource.Admission == nil {
+		t.Fatalf("missing status v%d pressure or admission: %s", protocol.StatusSchemaVersion, rec.Body)
+	}
+	if !caps.BedPillows || !caps.NetworkPolicy || !caps.VolumePersistence || len(caps.TransferSyncs) == 0 {
 		t.Fatalf("capabilities = %v", caps)
 	}
 	if body.Subsystems.Store.DefaultSync != "noop" || body.Subsystems.Store.TransferInstanceID == "" {
@@ -954,17 +949,11 @@ func TestCheckpointEndpointAndPersistenceReporting(t *testing.T) {
 func TestBedListAccountsForResidentBed(t *testing.T) {
 	s := newTestServerWithBed(t)
 	rec := do(t, s, http.MethodGet, "/v1/beds", nil, nil)
-	var body struct {
-		Instance struct {
-			Status       string `json:"status"`
-			OccupiedBeds int    `json:"occupied_beds"`
-		} `json:"instance"`
-		Beds []protocol.Bed `json:"beds"`
-	}
+	var body protocol.InventoryStatus
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
 		t.Fatalf("inventory: %d %s", rec.Code, rec.Body.String())
 	}
-	if body.Instance.Status != "retained" || body.Instance.OccupiedBeds != 1 || len(body.Beds) != 1 || body.Beds[0].Name != "test-bed" {
+	if body.Instance.Status != protocol.InstanceRetained || body.Instance.OccupiedBeds != 1 || len(body.Beds) != 1 || body.Beds[0].Name != "test-bed" {
 		t.Fatalf("resident Bed not accounted for: %s", rec.Body.String())
 	}
 }
@@ -994,26 +983,11 @@ func TestBedListEndpoint(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("bed list = %d %s", rec.Code, rec.Body.String())
 	}
-	var body struct {
-		Instance struct {
-			Status           string         `json:"status"`
-			Sync             string         `json:"sync"`
-			OccupiedBeds     int            `json:"occupied_beds"`
-			ResidentBeds     int            `json:"resident_beds"`
-			MaxBeds          int            `json:"max_beds"`
-			PinnedBeds       int            `json:"pinned_beds"`
-			MaxPinnedBeds    int            `json:"max_pinned_beds"`
-			PhaseCounts      map[string]int `json:"phase_counts"`
-			ActivityCounts   map[string]int `json:"activity_counts"`
-			RetainUntil      time.Time      `json:"retained_until"`
-			LuggageHighBytes int64          `json:"luggage_high_bytes"`
-		} `json:"instance"`
-		Beds []protocol.Bed `json:"beds"`
-	}
+	var body protocol.InventoryStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if body.Instance.Status != "retained" {
+	if body.Instance.Status != protocol.InstanceRetained {
 		t.Fatalf("instance status = %s, want retained (a bed is within its retention promise)", body.Instance.Status)
 	}
 	if body.Instance.Sync != "noop" || body.Instance.OccupiedBeds != 2 || body.Instance.ResidentBeds != 2 ||
@@ -1021,12 +995,12 @@ func TestBedListEndpoint(t *testing.T) {
 		body.Instance.ActivityCounts["active"] != 1 || body.Instance.ActivityCounts["idle"] != 1 ||
 		body.Instance.PhaseCounts["resident"] != 2 || body.Instance.PhaseCounts["evicting"] != 0 ||
 		body.Instance.PhaseCounts["purging"] != 0 || body.Instance.PhaseCounts["dormant"] != 0 ||
-		body.Instance.RetainUntil.IsZero() ||
+		body.Instance.RetainedUntil == nil || body.Instance.RetainedUntil.IsZero() ||
 		body.Instance.LuggageHighBytes != 1000 {
 		t.Fatalf("instance = %+v", body.Instance)
 	}
-	if want := live.RetainUntil(); !body.Instance.RetainUntil.Equal(want) {
-		t.Fatalf("instance retained_until = %s, want max bed retention %s", body.Instance.RetainUntil, want)
+	if want := live.RetainUntil(); !body.Instance.RetainedUntil.Equal(want) {
+		t.Fatalf("instance retained_until = %s, want max bed retention %s", body.Instance.RetainedUntil, want)
 	}
 	statuses := map[string]string{}
 	for _, b := range body.Beds {
@@ -1054,16 +1028,11 @@ func TestBedListEndpoint(t *testing.T) {
 		}
 	}
 	rec = do(t, s, "GET", "/v1/beds", nil, nil)
-	var released struct {
-		Instance struct {
-			Status string `json:"status"`
-		} `json:"instance"`
-		Beds []protocol.Bed `json:"beds"`
-	}
+	var released protocol.InventoryStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &released); err != nil {
 		t.Fatalf("unmarshal released: %v", err)
 	}
-	if released.Instance.Status != "releasable" || len(released.Beds) != 0 {
+	if released.Instance.Status != protocol.InstanceReleasable || len(released.Beds) != 0 || released.Instance.RetainedUntil != nil {
 		t.Fatalf("instance after evicting all = status:%s beds:%+v, want releasable and empty inventory",
 			released.Instance.Status, released.Beds)
 	}

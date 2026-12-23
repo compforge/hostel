@@ -27,6 +27,7 @@ import (
 
 	"github.com/qiankunli/hostel/internal/bed/filesystem/bedfs"
 	hostprivilege "github.com/qiankunli/hostel/internal/host/privilege"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // BedUser is the Unix user selected for processes and files owned by one Bed.
@@ -36,50 +37,11 @@ type BedUser struct {
 	supplementaryGIDs []int
 }
 
-// BedUserReport describes how an instance assigns Unix users to Bed processes.
-type BedUserReport struct {
-	SupplementaryGIDs []int  `json:"supplementary_gids"`
-	Strategy          string `json:"strategy"`
-	UID               int    `json:"uid,omitempty"`
-	GID               int    `json:"gid,omitempty"`
-	UIDMin            int    `json:"uid_min,omitempty"`
-	UIDMax            int    `json:"uid_max,omitempty"`
-}
-
-// Identity is the daemon's effective Unix identity at startup.
-type Identity struct {
-	UID int `json:"uid"`
-	GID int `json:"gid"`
-}
-
-// CredentialHelperReport records whether the credential-switching helper was resolved.
-// It is captured once during Manager construction; diagnostics reads do not
-// repeat PATH discovery.
-type CredentialHelperReport struct {
-	Required  bool   `json:"required"`
-	Available bool   `json:"available"`
-	Path      string `json:"path,omitempty"`
-	Error     string `json:"error,omitempty"`
-}
-
-// Requirements names the Linux capabilities needed to run and clean up Bed
-// processes under an identity other than the daemon's own identity.
-type Requirements struct {
-	Capabilities        []string `json:"capabilities"`
-	MissingCapabilities []string `json:"missing_capabilities,omitempty"`
-	Satisfied           bool     `json:"satisfied"`
-}
-
-// Status is the cached, operator-facing privilege configuration and verdict.
-type Status struct {
-	Selection              Selection              `json:"selection"`
-	ReservedUsers          int                    `json:"reserved_users"`
-	PreconditionsSatisfied bool                   `json:"preconditions_satisfied"`
-	Daemon                 Identity               `json:"daemon"`
-	BedUser                BedUserReport          `json:"bed_user"`
-	Helper                 CredentialHelperReport `json:"helper"`
-	Requirements           Requirements           `json:"requirements"`
-}
+type BedUserReport = protocol.BedUserReport
+type Identity = protocol.UnixIdentity
+type CredentialHelperReport = protocol.CredentialHelperReport
+type Requirements = protocol.PrivilegeRequirements
+type Status = protocol.InstancePrivilegeStatus
 
 // CapabilityRequirement identifies one Linux capability in CapEff.
 type CapabilityRequirement struct {

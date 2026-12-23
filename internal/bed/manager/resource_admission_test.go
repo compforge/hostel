@@ -23,6 +23,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/resource"
 	"github.com/qiankunli/hostel/internal/bed/store"
 	hostfacts "github.com/qiankunli/hostel/internal/host/facts"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 type mutableAdmission struct {
@@ -31,7 +32,7 @@ type mutableAdmission struct {
 
 func (a *mutableAdmission) Check() resource.AdmissionDecision { return a.decision }
 func (a *mutableAdmission) Report() resource.AdmissionReport {
-	return resource.AdmissionReport{Enabled: true, Available: true, Accepting: a.decision.Allowed}
+	return resource.AdmissionReport{ResourceAdmission: protocol.ResourceAdmission{Enabled: true, Available: true, Accepting: a.decision.Allowed}}
 }
 
 func TestResourceAdmissionChecksSyncedIdleAndNewBeds(t *testing.T) {

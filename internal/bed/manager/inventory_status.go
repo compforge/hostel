@@ -1,19 +1,21 @@
 package manager
 
-import "time"
+import (
+	"time"
 
-type InstanceState string
+	"github.com/qiankunli/hostel/protocol"
+)
 
 const (
-	InstanceRetained   InstanceState = "retained"   // a resident bed is within its retention promise
-	InstanceDraining   InstanceState = "draining"   // resident beds all expired, eviction in progress
-	InstanceReleasable InstanceState = "releasable" // nothing resident; snapshots (if any) are remote
+	InstanceRetained   = protocol.InstanceRetained
+	InstanceDraining   = protocol.InstanceDraining
+	InstanceReleasable = protocol.InstanceReleasable
 )
 
 // statusOfInstance folds the inventory into the hostel-layer status. A zero
 // RetainUntil (no idle TTL configured) counts as retained — releasable must
 // never be concluded from unknown retention.
-func statusOfInstance(beds []InventoryBed, now time.Time) InstanceState {
+func statusOfInstance(beds []InventoryBed, now time.Time) protocol.InstanceState {
 	hasResident, allExpired := false, true
 	for _, b := range beds {
 		switch b.Status.Phase {
@@ -44,32 +46,9 @@ func statusOfInstance(beds []InventoryBed, now time.Time) InstanceState {
 	}
 }
 
-// InventoryStatus is one captured inventory and all of its derived counts.
-type InventoryStatus struct {
-	Instance InventoryInstance `json:"instance"`
-	Beds     []InventoryBed    `json:"beds"`
-}
-
-type InventoryInstance struct {
-	Status           InstanceState  `json:"status"`
-	Sync             string         `json:"sync"`
-	Isolation        string         `json:"isolation"`
-	OccupiedBeds     int            `json:"occupied_beds"`
-	ResidentBeds     int            `json:"resident_beds"`
-	MaxBeds          int            `json:"max_beds"`
-	PinnedBeds       int            `json:"pinned_beds"`
-	MaxPinnedBeds    int            `json:"max_pinned_beds"`
-	PhaseCounts      map[string]int `json:"phase_counts"`
-	ActivityCounts   map[string]int `json:"activity_counts"`
-	RetainedUntil    *time.Time     `json:"retained_until"`
-	LuggageBytes     int64          `json:"luggage_bytes"`
-	LuggageHighBytes int64          `json:"luggage_high_bytes"`
-	LuggageLowBytes  int64          `json:"luggage_low_bytes"`
-}
-
-func (m *Manager) InventoryStatus() InventoryStatus {
+func (m *Manager) InventoryStatus() protocol.InventoryStatus {
 	beds := m.captureInventory()
-	instance := InventoryInstance{
+	instance := protocol.InventoryInstance{
 		Status:           statusOfInstance(beds, time.Now()),
 		Sync:             m.SyncName(),
 		Isolation:        string(m.RoomStatus().Effective),
@@ -112,5 +91,5 @@ func (m *Manager) InventoryStatus() InventoryStatus {
 	if instance.OccupiedBeds > 0 && retentionKnown {
 		instance.RetainedUntil = &retainUntil
 	}
-	return InventoryStatus{Instance: instance, Beds: beds}
+	return protocol.InventoryStatus{Instance: instance, Beds: beds}
 }

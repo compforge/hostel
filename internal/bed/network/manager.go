@@ -16,23 +16,17 @@ import (
 	"github.com/qiankunli/hostel/protocol"
 )
 
-type IsolationStatus struct {
-	protocol.NetworkIsolationStatus
-	Supported []Level           `json:"supported"`
-	Probe     hostnetwork.Probe `json:"probe"`
-}
-type EgressCapability struct {
-	Backend    string                      `json:"backend"`
-	Diagnostic *protocol.NetworkDiagnostic `json:"diagnostic,omitempty"`
-	Probe      hostnetwork.Probe           `json:"probe"`
+// Status retains the original probe error for startup checks.
+type Status struct {
+	protocol.InstanceNetworkStatus
+	isolationErr error
 }
 
-// Status reports independent isolation and egress mechanism choices for new Beds.
-type Status struct {
-	MTU       protocol.NetworkMTUStatus `json:"mtu"`
-	Isolation IsolationStatus           `json:"isolation"`
-	Egress    EgressCapability          `json:"egress"`
-	Tools     map[string]tool.Status    `json:"tools"`
+func networkProbe(p hostnetwork.Probe) protocol.NetworkProbe {
+	return protocol.NetworkProbe{
+		Attempted: p.Attempted, Stage: p.Stage, DurationMS: p.DurationMS,
+		Error: p.Error, Cause: string(p.Cause),
+	}
 }
 
 // These protocol types are shared with the network mechanism; Bed model
@@ -135,11 +129,12 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.uidPolicies, m.uidProbe = hostnetwork.ProbeUIDPolicy(ctx, m.ports, m.allocationsStore)
 		log.Printf("network: tool=uid_nft available=%t stage=%s cause=%s reason=%q", m.uidPolicies != nil, m.uidProbe.Stage, m.uidProbe.Cause, m.uidProbe.Error)
 	}
-	return m.Status().Tools["uid_nft"].CheckRequired("network.uid_nft")
+	return tool.CheckRequired("network.uid_nft", m.Status().Tools["uid_nft"])
 }
 func (m *Manager) checkRequired() error {
-	if err := m.Status().Tools["netns"].CheckRequired("network.netns"); err != nil {
-		return fmt.Errorf("%s: %w", err, m.Status().Isolation.Probe.Err)
+	status := m.Status()
+	if err := tool.CheckRequired("network.netns", status.Tools["netns"]); err != nil {
+		return fmt.Errorf("%s: %w", err, status.isolationErr)
 	}
 	return nil
 }
@@ -163,7 +158,14 @@ func (m *Manager) describe(report hostnetwork.Status) Status {
 		uidAvailable, dedicated, uidProbe = m.uidPolicies != nil, m.dedicatedUIDs, m.uidProbe
 	}
 	selected := report.Available && netnsPolicy != tool.Off
-	s := Status{Isolation: IsolationStatus{NetworkIsolationStatus: protocol.NetworkIsolationStatus{Level: string(Shared), Room: bed.Dorm}, Supported: []Level{Shared}, Probe: report.Probe}, Egress: EgressCapability{Backend: "none", Probe: uidProbe}}
+	s := Status{InstanceNetworkStatus: protocol.InstanceNetworkStatus{
+		Isolation: protocol.InstanceNetworkIsolation{
+			NetworkIsolationStatus: protocol.NetworkIsolationStatus{Level: string(Shared), Room: bed.Dorm},
+			Supported:              []string{string(Shared)},
+			Probe:                  networkProbe(report.Probe),
+		},
+		Egress: protocol.EgressCapability{Backend: "none", Probe: networkProbe(uidProbe)},
+	}}
 	s.MTU.Source = "not_probed"
 	if m != nil {
 		if mtu := m.mtu.Load(); mtu != nil {
@@ -173,9 +175,8 @@ func (m *Manager) describe(report hostnetwork.Status) Status {
 	}
 	if selected {
 		s.Isolation.Level, s.Isolation.Room = string(Private), bed.Suite
-		s.Isolation.Supported = append(s.Isolation.Supported, Private)
-		s.Isolation.Probe.Err = nil
-		s.Egress.Backend, s.Egress.Probe = "netns_nft", report.Probe
+		s.Isolation.Supported = append(s.Isolation.Supported, string(Private))
+		s.Egress.Backend, s.Egress.Probe = "netns_nft", networkProbe(report.Probe)
 	} else {
 		code, reason, probe := "netns_unavailable", report.Reason, report.Probe
 		if netnsPolicy == tool.Off {
@@ -187,7 +188,8 @@ func (m *Manager) describe(report hostnetwork.Status) Status {
 		if probe.Err == nil {
 			probe.Err = hostel.WrapError(hostel.ErrUnavailable, "network namespace", hostel.CauseUnknown, ErrUnavailable)
 		}
-		s.Isolation.Probe = probe
+		s.Isolation.Probe = networkProbe(probe)
+		s.isolationErr = probe.Err
 		s.Isolation.Diagnostic = &protocol.NetworkDiagnostic{Code: code, Cause: string(hostel.CauseOf(probe.Err)), Stage: probe.Stage, Message: reason}
 	}
 	netnsReason := ""

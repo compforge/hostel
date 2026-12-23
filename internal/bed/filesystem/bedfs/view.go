@@ -20,6 +20,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // DefaultWorkdir is the default Bed working directory and relative API path base.
@@ -133,20 +135,7 @@ func joinProcessPath(root, rel string) string {
 	return path.Join(root, filepath.ToSlash(rel))
 }
 
-// MappingSupport describes process-path behavior, independently of isolation Level.
-// ReadOnly means the process mapping can enforce the declaration; API mutations
-// enforce ReadOnly regardless of this support.
-type MappingSupport struct {
-	ReadWrite bool `json:"read_write"`
-	ReadOnly  bool `json:"read_only"`
-}
-
-func (s MappingSupport) Supports(readOnly bool) bool {
-	if readOnly {
-		return s.ReadOnly
-	}
-	return s.ReadWrite
-}
+type MappingSupport = protocol.MappingSupport
 
 func (v ProcessView) MappingSupport() MappingSupport { return v.mappings }
 

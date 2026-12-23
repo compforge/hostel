@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+
+	"github.com/qiankunli/hostel/protocol"
 )
 
 var ErrPortsExhausted = errors.New("port pool exhausted")
@@ -22,12 +24,7 @@ type PortManager struct {
 	allocations       map[*PortAllocation]struct{}
 }
 
-type PortStatus struct {
-	Owner   string `json:"owner"`
-	Scope   string `json:"scope"`
-	Address string `json:"address"`
-	State   string `json:"state"`
-}
+type PortStatus = protocol.PortStatus
 
 type PortAllocation struct {
 	manager  *PortManager

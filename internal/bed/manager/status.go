@@ -18,43 +18,8 @@ import (
 	"time"
 
 	model "github.com/qiankunli/hostel/internal/bed"
-	"github.com/qiankunli/hostel/internal/bed/configuration"
-
-	"github.com/qiankunli/hostel/internal/bed/executor"
-	"github.com/qiankunli/hostel/internal/bed/filesystem"
-	"github.com/qiankunli/hostel/internal/bed/network"
-	"github.com/qiankunli/hostel/internal/bed/privilege"
-	"github.com/qiankunli/hostel/internal/bed/resource"
-	"github.com/qiankunli/hostel/internal/bed/store"
+	"github.com/qiankunli/hostel/protocol"
 )
-
-// Status aggregates instance signals and domain-owned Subsystem Status. Amenity
-// facilities are peers and are composed separately by the Hostel instance.
-type Status struct {
-	Isolation     model.RoomStatus     `json:"isolation"`
-	Instance      StatusInstance       `json:"instance"`
-	LocalCleanups []LocalCleanupReport `json:"local_cleanups"`
-	Environment   EnvironmentReport    `json:"environment"`
-	Subsystems    struct {
-		Configuration configuration.Report `json:"configuration"`
-		Filesystem    filesystem.Status    `json:"filesystem"`
-		Privilege     privilege.Status     `json:"privilege"`
-		Network       network.Status       `json:"network"`
-		Executor      executor.Status      `json:"executor"`
-		Store         store.Status         `json:"store"`
-		Resource      resource.Status      `json:"resource"`
-	} `json:"subsystems"`
-}
-
-// StatusInstance reports pressure from live admission counters.
-// +spec=`Only GET /v1/beds captures the inventory and its retention and capacity summary.`
-// +link=component://docs/observability.md
-type StatusInstance struct {
-	BedPressureThresholdPercent int  `json:"bed_pressure_threshold_percent"`
-	BedPressure                 bool `json:"bed_pressure"`
-	CPUPressure                 bool `json:"cpu_pressure"`
-	MemoryPressure              bool `json:"memory_pressure"`
-}
 
 const (
 	EnvironmentProbeNotRun  = "not_run"
@@ -63,26 +28,19 @@ const (
 	EnvironmentProbeFailed  = "failed"
 )
 
-// EnvironmentReport records the real composition probe that exercises BedFS,
-// networking, credentials and the Executor through normal Bed entry points.
-// It is distinct from each subsystem's startup prerequisites.
-type EnvironmentReport struct {
-	ProbeStatus string    `json:"probe_status"`
-	StartedAt   time.Time `json:"started_at,omitzero"`
-	FinishedAt  time.Time `json:"finished_at,omitzero"`
-	DurationMS  int64     `json:"duration_ms"`
-	Error       string    `json:"error,omitempty"`
-}
+type EnvironmentReport = protocol.EnvironmentReport
 
 // Status returns subsystem snapshots only. Isolation and privilege facts
 // were captured at startup; this method performs no host probes or remote I/O.
-func (m *Manager) Status() Status {
+// +spec=`Only GET /v1/beds captures the inventory and its retention and capacity summary.`
+// +link=component://docs/observability.md
+func (m *Manager) Status() protocol.InstanceReport {
 	m.diagnosticsMu.RLock()
 	environment := m.environment
 	m.diagnosticsMu.RUnlock()
 	resourceStatus := m.resourceManager.Status()
-	report := Status{
-		Instance: StatusInstance{
+	report := protocol.InstanceReport{
+		Instance: &protocol.InstancePressure{
 			BedPressureThresholdPercent: m.pressurePercent,
 			BedPressure:                 m.BedPressure(),
 			CPUPressure:                 resourceStatus.Admission.CPUPressure,
@@ -95,10 +53,13 @@ func (m *Manager) Status() Status {
 	report.Subsystems.Filesystem = m.files.Status()
 	report.Subsystems.Configuration = m.configurations.Status()
 	report.Subsystems.Privilege = m.privileges.Status()
-	report.Subsystems.Network = m.network.Status()
+	report.Subsystems.Network = m.network.Status().InstanceNetworkStatus
 	report.Subsystems.Executor = m.executorManager.Status()
 	report.Subsystems.Store = m.store.Status()
-	report.Subsystems.Resource = resourceStatus
+	report.Subsystems.Resource = protocol.InstanceResourceStatus{
+		Accounting: resourceStatus.Accounting,
+		Admission:  &resourceStatus.Admission.ResourceAdmission,
+	}
 	return report
 }
 

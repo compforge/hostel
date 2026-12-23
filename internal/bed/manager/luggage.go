@@ -24,6 +24,7 @@ import (
 	"github.com/qiankunli/go-stdx/filepathx"
 	model "github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/store"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // Luggage is an orphaned DORMANT Bed directory left by an unclean shutdown or
@@ -189,30 +190,7 @@ func (m *Manager) removeLuggage(id string) bool {
 	return m.cleanLocalIdentity(context.Background(), local, true) == nil
 }
 
-// InventoryBed is one row of the scheduler-facing inventory: every bed this
-// instance holds, in any lifecycle phase or as luggage. Generation is
-// the last PERSISTED counter — an active bed's workspace may be ahead of it,
-// which is exactly what "the authoritative copy is here" means.
-type InventoryBed struct {
-	Sync               store.SyncKind `json:"sync"`
-	ID                 model.ID       `json:"id"`
-	Name               string         `json:"name"`
-	Status             BedStatus      `json:"status"`
-	Generation         int64          `json:"generation"`
-	SnapshotGeneration int64          `json:"snapshot_generation,omitempty"`
-	SnapshotBytes      int64          `json:"snapshot_bytes,omitempty"`
-	LocalBytes         int64          `json:"local_bytes,omitempty"`
-	RestoreBytes       int64          `json:"restore_bytes,omitempty"`
-	DataSynced         bool           `json:"data_synced"`
-	Pinned             bool           `json:"pinned"`
-	LastActiveAt       time.Time      `json:"last_active_at"`
-	KeepaliveAt        time.Time      `json:"keepalive_at,omitzero"`
-	RetainUntil        time.Time      `json:"retained_until,omitzero"` // resident beds only
-	// Usage lets the scheduler weigh placement and migration: command
-	// rate/duration derive from deltas between polls; Last{Persist,Restore}Ms
-	// approximate this bed's migration cost (node-specific — see Usage).
-	Usage Usage `json:"usage,omitzero"`
-}
+type InventoryBed = protocol.InventoryBed
 
 // Inventory reports all local beds for the upstream scheduler: placement
 // wants "who has a fresh copy" (generation) and "who is loaded" (active

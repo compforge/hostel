@@ -24,6 +24,7 @@ import (
 	"github.com/qiankunli/go-stdx/osx"
 	model "github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/store"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // metaFile sits next to (not inside) the bed's data dir, so bed code can never
@@ -31,21 +32,7 @@ import (
 // host-local state would use the *.local convention instead).
 const metaFile = "meta.json"
 
-// Usage is the bed's activity picture for the upstream scheduler (placement,
-// evict and migration decisions). Counters are cumulative over the bed's
-// lifetime and travel with the snapshot; rates derive from deltas between
-// inventory polls, so hostel keeps no windows. Like the rest of the
-// inventory, every value is a stale-tolerant hint, never load-bearing.
-type Usage struct {
-	// Command volume: foreground, session and background runs alike.
-	CmdCount   int64 `json:"cmd_count,omitempty"`
-	CmdTotalMs int64 `json:"cmd_total_ms,omitempty"` // wall-clock sum
-	// Node-specific: measured on the host that last ran the bed (its
-	// store/network/disk speed). After a cross-host migration they describe
-	// the previous host until re-measured here.
-	LastPersistMs int64 `json:"last_persist_ms,omitempty"`
-	LastRestoreMs int64 `json:"last_restore_ms,omitempty"`
-}
+type Usage = protocol.InventoryUsage
 
 // bedMeta is hostel's durable per-bed bookkeeping (docs/volumes.md#本地数据与生命周期).
 type bedMeta struct {

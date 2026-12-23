@@ -16,7 +16,6 @@ import (
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/filesystem/bedfs"
 	"github.com/qiankunli/hostel/internal/bed/filesystem/isolation"
-	"github.com/qiankunli/hostel/internal/bed/tool"
 	hostfacts "github.com/qiankunli/hostel/internal/host/facts"
 	hostfs "github.com/qiankunli/hostel/internal/host/filesystem"
 	hostprocess "github.com/qiankunli/hostel/internal/host/process"
@@ -225,17 +224,7 @@ func (m *Manager) Release(ctx context.Context, b *bed.Bed) error {
 	return nil
 }
 
-type Status struct {
-	Room        bed.RoomType                     `json:"room"`
-	Tools       map[string]tool.Status           `json:"tools"`
-	Requested   string                           `json:"requested"`
-	Effective   string                           `json:"effective"`
-	Ceiling     string                           `json:"ceiling"`
-	Supported   []string                         `json:"supported"`
-	Mechanism   string                           `json:"mechanism"`
-	ProcessView isolation.ProcessViewReport      `json:"process_view"`
-	Probes      map[string]hostfacts.ProbeReport `json:"probes"`
-}
+type Status = protocol.InstanceFilesystemStatus
 
 func (m *Manager) Status() Status {
 	view := Status{

@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/qiankunli/go-stdx/osx"
-
 	model "github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/pillow"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // A local identity owns the shared Bed even while it has no resident runtime. Renaming its data
@@ -337,11 +337,7 @@ func (m *Manager) RetryLocalCleanups(ctx context.Context) error {
 	return result
 }
 
-type LocalCleanupReport struct {
-	BedID   string `json:"bed_id"`
-	Running bool   `json:"running"`
-	Error   string `json:"error,omitempty"`
-}
+type LocalCleanupReport = protocol.LocalCleanupReport
 
 func (m *Manager) localCleanupReports() []LocalCleanupReport {
 	m.mu.Lock()
