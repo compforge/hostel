@@ -14,9 +14,11 @@
 
 package bed
 
+import "github.com/qiankunli/hostel/protocol"
+
 // Kind selects how files are synchronized and organized remotely.
 // Bed Sync controls automatic persistence; Transfer Sync selects one explicit operation.
-type SyncKind string
+type SyncKind = protocol.SyncKind
 
 const (
 	SyncNoop   SyncKind = "noop"

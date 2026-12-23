@@ -2,13 +2,11 @@ package handler
 
 import (
 	"github.com/qiankunli/hostel/internal/amenity"
-	"github.com/qiankunli/hostel/protocol"
-
 	apiview "github.com/qiankunli/hostel/internal/api/apiv1/view"
 	"github.com/qiankunli/hostel/internal/bed"
-
 	manager "github.com/qiankunli/hostel/internal/bed/manager"
 	"github.com/qiankunli/hostel/internal/host/facts"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // statusObserver composes API views from domain-owned snapshots; it owns no
@@ -25,15 +23,20 @@ func newStatusObserver(host facts.Snapshot, beds *manager.Manager, amenities *am
 	return statusObserver{beds: beds, amenities: amenities, host: host.System}
 }
 
-func (o statusObserver) Status() apiview.InstanceStatus {
-	return apiview.InstanceStatus{
-		SchemaVersion: apiview.StatusSchemaVersion,
-		Capabilities: apiview.Capabilities{
+func (o statusObserver) Status() protocol.InstanceStatus {
+	amenities := make(map[string]any)
+	for name, report := range o.amenities.Status() {
+		amenities[name] = report
+	}
+	return protocol.InstanceStatus{
+		SchemaVersion: protocol.StatusSchemaVersion,
+		Capabilities: protocol.Capabilities{
 			BedPillows: true, VolumePersistence: true, NetworkPolicy: true,
 			TransferSyncs: []string{"copy", "restic"},
 		},
-		Host:   apiview.Host{Fact: o.host, Status: apiview.HostStatus{Ports: o.beds.PortStatus()}},
-		Status: o.beds.Status(), Amenities: o.amenities.Status(),
+		Host:           protocol.Host{Fact: o.host, Status: protocol.HostStatus{Ports: o.beds.PortStatus()}},
+		InstanceReport: o.beds.Status(),
+		Amenities:      amenities,
 	}
 }
 

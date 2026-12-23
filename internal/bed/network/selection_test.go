@@ -40,7 +40,7 @@ func TestSelectedNetworkPreservesFailure(t *testing.T) {
 			if attachment, err := m.Acquire(t.Context(), "tenant"); attachment != nil || err != nil {
 				t.Fatalf("shared selection must remain usable: %v %v", attachment, err)
 			}
-			err := m.Status().Isolation.Probe.Err
+			err := m.Status().isolationErr
 			if !errors.Is(err, tc.want) || hostel.CauseOf(err) != tc.cause {
 				t.Fatalf("lost failure: %v, cause=%s", err, hostel.CauseOf(err))
 			}
@@ -59,7 +59,7 @@ func TestRequiredNetworkPreservesProbeError(t *testing.T) {
 
 func TestPrivateNetworkReportsRealizedCapability(t *testing.T) {
 	m := &Manager{config: Config{MTU: hostnetwork.FallbackMTU}, provider: reportedNetwork{report: hostnetwork.Status{Available: true}}}
-	if got := m.Status(); got.Isolation.Probe.Err != nil || got.Isolation.Diagnostic != nil {
+	if got := m.Status(); got.isolationErr != nil || got.Isolation.Diagnostic != nil {
 		t.Fatalf("successful capability retained failure: %+v", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/privilege"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 func TestPrivilegeSupportedLevelsDoNotExposeSelection(t *testing.T) {
@@ -14,9 +15,9 @@ func TestPrivilegeSupportedLevelsDoNotExposeSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	supported := []privilege.Level{privilege.Shared, privilege.Dedicated}
-	m.SetSelection(privilege.Selection{Supported: supported, Expected: privilege.Shared, Effective: privilege.Shared})
+	m.SetSelection(privilege.Selection{PrivilegeSelection: protocol.PrivilegeSelection{Supported: supported, Expected: privilege.Shared, Effective: privilege.Shared}})
 	before := m.Status().Selection.Supported
-	m.SetSelection(privilege.Selection{Supported: supported, Expected: privilege.Dedicated, Effective: privilege.Dedicated})
+	m.SetSelection(privilege.Selection{PrivilegeSelection: protocol.PrivilegeSelection{Supported: supported, Expected: privilege.Dedicated, Effective: privilege.Dedicated}})
 	if after := m.Status().Selection.Supported; !reflect.DeepEqual(before, after) {
 		t.Fatalf("selection changed capability facts: before=%+v after=%+v", before, after)
 	}

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/qiankunli/hostel/internal/bed"
-
 	"github.com/qiankunli/hostel/internal/bed/store/backend"
 	storesync "github.com/qiankunli/hostel/internal/bed/store/sync"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // Manager is the daemon-wide persistence subsystem. Beds carry only a SyncKind;
@@ -32,14 +32,7 @@ type Manager struct {
 	restic        *storesync.Restic
 }
 
-// Status is the safe operator view of persistence and explicit transfers. It
-// intentionally omits remote coordinates and credentials.
-type Status struct {
-	DefaultSync         SyncKind `json:"default_sync"`
-	Backend             string   `json:"backend"`
-	TransfersConfigured bool     `json:"transfers_configured"`
-	TransferInstanceID  string   `json:"transfer_instance_id"`
-}
+type Status = protocol.InstanceStoreStatus
 
 func (s *Manager) Status() Status {
 	if s == nil {

@@ -21,7 +21,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/qiankunli/hostel/internal/bed/tool"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // Usage is one cumulative cgroup snapshot. CPUUsage includes processes that
@@ -31,13 +31,7 @@ type Usage struct {
 	MemoryCurrentBytes uint64
 }
 
-// Report describes whether exact per-bed accounting is active.
-type Report struct {
-	Tools     map[string]tool.Status `json:"tools,omitempty"`
-	Backend   string                 `json:"backend"`
-	Available bool                   `json:"available"`
-	Reason    string                 `json:"reason,omitempty"`
-}
+type Report = protocol.ResourceAccounting
 
 // Tracker prepares per-bed accounting groups and reads their cumulative usage.
 // OpenGroup prepares and opens the empty Bed accounting parent; nil means

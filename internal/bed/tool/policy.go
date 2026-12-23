@@ -3,46 +3,22 @@
 // technique; the subsystem owns its selection and lifecycle.
 package tool
 
-import "fmt"
+import (
+	"fmt"
 
-type Policy string
-
-const (
-	Auto     Policy = "auto"
-	Off      Policy = "off"
-	Required Policy = "required"
+	"github.com/qiankunli/hostel/protocol"
 )
 
-// Effective gives omitted programmatic configuration the same default as startup.
-func (p Policy) Effective() Policy {
-	if p == "" {
-		return Auto
-	}
-	return p
-}
-func (p Policy) Validate() error {
-	switch p.Effective() {
-	case Auto, Off, Required:
-		return nil
-	}
-	return fmt.Errorf("invalid tool policy %q: expected auto, off or required", p)
-}
+type Policy = protocol.ToolPolicy
 
-// Requirements describe the prerequisites for using a particular tool.
-// Declarations are not proof of availability; Probe and Reason retain execution evidence.
-type Requirements struct {
-	Capabilities []string `json:"capabilities,omitempty"`
-	// Tools lists required external programs, not every kind of Bed tool.
-	Tools      []string `json:"tools,omitempty"`
-	Conditions []string `json:"conditions,omitempty"`
-}
-type Status struct {
-	Policy       Policy       `json:"policy"`
-	Requirements Requirements `json:"requirements"`
-	Probe        string       `json:"probe"` // not_probed / available / unavailable
-	Selected     bool         `json:"selected"`
-	Reason       string       `json:"reason,omitempty"`
-}
+const (
+	Auto     = protocol.ToolAuto
+	Off      = protocol.ToolOff
+	Required = protocol.ToolRequired
+)
+
+type Requirements = protocol.ToolRequirements
+type Status = protocol.ToolStatus
 
 func Describe(p Policy, requirements Requirements, probed, available, selected bool, reason string) Status {
 	s := Status{Policy: p.Effective(), Requirements: requirements, Probe: "not_probed", Reason: reason}
@@ -61,7 +37,7 @@ func Describe(p Policy, requirements Requirements, probed, available, selected b
 }
 
 // CheckRequired is called after subsystem-owned selection, before publishing readiness.
-func (s Status) CheckRequired(name string) error {
+func CheckRequired(name string, s Status) error {
 	if s.Policy == Required && !s.Selected {
 		reason := s.Reason
 		if reason == "" {

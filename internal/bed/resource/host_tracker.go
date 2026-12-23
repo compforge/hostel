@@ -43,7 +43,7 @@ func (t *hostTracker) Start(ctx context.Context) error {
 	}
 	report := t.report()
 	log.Printf("resource: tool=cgroup policy=%s selected=%t reason=%s", t.config.Cgroup.Effective(), report.Available, report.Reason)
-	return report.Tools["cgroup"].CheckRequired("resource.cgroup")
+	return tool.CheckRequired("resource.cgroup", report.Tools["cgroup"])
 }
 func (t *hostTracker) Report() Report { t.mu.RLock(); defer t.mu.RUnlock(); return t.report() }
 func (t *hostTracker) report() Report {

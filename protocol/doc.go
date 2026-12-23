@@ -1,4 +1,4 @@
-// Package protocol defines Hostel's public Bed management data contract.
+// Package protocol defines Hostel's public instance and Bed management data contracts.
 // Both the server and callers use these definitions; runtime resources and
 // publication policies remain with their implementation owners.
 //

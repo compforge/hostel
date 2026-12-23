@@ -8,16 +8,11 @@ import (
 	"time"
 
 	"github.com/qiankunli/hostel/internal/bed"
-	"github.com/qiankunli/hostel/internal/bed/tool"
 	"github.com/qiankunli/hostel/protocol"
 	"golang.org/x/sync/semaphore"
 )
 
-type Status struct {
-	SupervisorInlineLimitBytes *protocol.SupervisorInlineLimitStatus `json:"supervisor_inline_limit_bytes,omitempty"`
-	Backend                    string                                `json:"backend"`
-	Tools                      map[string]tool.Status                `json:"tools"`
-}
+type Status = protocol.InstanceExecutorStatus
 
 func Describe(factory Factory) Status {
 	return factory.Status()

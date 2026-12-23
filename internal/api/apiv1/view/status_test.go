@@ -6,9 +6,9 @@ import (
 
 	"github.com/qiankunli/hostel/internal/bed/filesystem"
 	"github.com/qiankunli/hostel/internal/bed/filesystem/isolation"
-	"github.com/qiankunli/hostel/internal/bed/network"
 	"github.com/qiankunli/hostel/internal/bed/resource"
 	"github.com/qiankunli/hostel/internal/bed/tool"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 func TestSubsystemToolStatusJSON(t *testing.T) {
@@ -18,7 +18,7 @@ func TestSubsystemToolStatusJSON(t *testing.T) {
 	reports := map[string]any{
 		"filesystem":             filesystem.Status{Tools: selected},
 		"filesystem diagnostics": isolation.DiagnosticsReport{Tools: selected},
-		"network":                network.Status{Tools: selected},
+		"network":                protocol.InstanceNetworkStatus{Tools: selected},
 		"resource accounting":    resource.Report{Tools: selected},
 	}
 	for name, report := range reports {

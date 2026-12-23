@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/qiankunli/hostel/protocol"
 )
 
 const defaultAdmissionSampleInterval = time.Second
@@ -48,24 +50,9 @@ type AdmissionReport struct {
 	// Pressure signals and admission share one sample, but pressure uses an
 	// earlier soft watermark so the control plane can add capacity before the
 	// hard admission boundary rejects work.
-	CPUPressure                    bool      `json:"-"`
-	MemoryPressure                 bool      `json:"-"`
-	Enabled                        bool      `json:"enabled"`
-	Available                      bool      `json:"available"`
-	Accepting                      bool      `json:"accepting"`
-	Reason                         string    `json:"reason,omitempty"`
-	CPUPressureThresholdPercent    int       `json:"cpu_pressure_threshold_percent"`
-	MemoryPressureThresholdPercent int       `json:"memory_pressure_threshold_percent"`
-	CPUThresholdPercent            int       `json:"cpu_threshold_percent"`
-	MemoryThresholdPercent         int       `json:"memory_threshold_percent"`
-	CPULimitCores                  float64   `json:"cpu_limit_cores"`
-	CPUUsagePercent                float64   `json:"cpu_usage_percent"`
-	CPUAvailable                   bool      `json:"cpu_available"`
-	MemoryCurrentBytes             uint64    `json:"memory_current_bytes"`
-	MemoryLimitBytes               uint64    `json:"memory_limit_bytes"`
-	MemoryUsagePercent             float64   `json:"memory_usage_percent"`
-	MemoryAvailable                bool      `json:"memory_available"`
-	SampledAt                      time.Time `json:"sampled_at"`
+	CPUPressure    bool `json:"-"`
+	MemoryPressure bool `json:"-"`
+	protocol.ResourceAdmission
 }
 
 // Admitter answers whether carrier pressure allows a new tenant Bed or an
@@ -135,10 +122,10 @@ func validateThreshold(name string, threshold int) error {
 func NoopAdmission(reason string) Admitter {
 	return &pressureAdmission{
 		decision: AdmissionDecision{Allowed: true},
-		report: AdmissionReport{
+		report: AdmissionReport{ResourceAdmission: protocol.ResourceAdmission{
 			Accepting: true,
 			Reason:    reason,
-		},
+		}},
 	}
 }
 
@@ -163,7 +150,7 @@ func newPressureAdmission(carrier Carrier, cfg AdmissionConfig) *pressureAdmissi
 		carrier:  carrier,
 		cfg:      cfg,
 		decision: AdmissionDecision{Allowed: true},
-		report: AdmissionReport{
+		report: AdmissionReport{ResourceAdmission: protocol.ResourceAdmission{
 			Enabled:                        enabled,
 			Accepting:                      true,
 			Reason:                         reason,
@@ -171,7 +158,7 @@ func newPressureAdmission(carrier Carrier, cfg AdmissionConfig) *pressureAdmissi
 			MemoryPressureThresholdPercent: cfg.MemoryPressureThresholdPercent,
 			CPUThresholdPercent:            cfg.CPUThresholdPercent,
 			MemoryThresholdPercent:         cfg.MemoryThresholdPercent,
-		},
+		}},
 	}
 }
 
@@ -194,7 +181,7 @@ func (a *pressureAdmission) sample(now time.Time) {
 		a.mu.Lock()
 		a.cpuWindow = cpuUsageWindow{}
 		a.decision = AdmissionDecision{Allowed: true}
-		a.report = AdmissionReport{
+		a.report = AdmissionReport{ResourceAdmission: protocol.ResourceAdmission{
 			Enabled:                        true,
 			Accepting:                      true,
 			Reason:                         err.Error(),
@@ -203,12 +190,12 @@ func (a *pressureAdmission) sample(now time.Time) {
 			CPUThresholdPercent:            a.cfg.CPUThresholdPercent,
 			MemoryThresholdPercent:         a.cfg.MemoryThresholdPercent,
 			SampledAt:                      now,
-		}
+		}}
 		a.mu.Unlock()
 		return
 	}
 
-	report := AdmissionReport{
+	report := AdmissionReport{ResourceAdmission: protocol.ResourceAdmission{
 		Enabled:                        true,
 		Accepting:                      true,
 		CPUPressureThresholdPercent:    a.cfg.CPUPressureThresholdPercent,
@@ -219,7 +206,7 @@ func (a *pressureAdmission) sample(now time.Time) {
 		MemoryCurrentBytes:             snapshot.MemoryCurrentBytes,
 		MemoryLimitBytes:               snapshot.MemoryLimitBytes,
 		SampledAt:                      now,
-	}
+	}}
 	var rejected []string
 	if (a.cfg.MemoryPressureThresholdPercent > 0 || a.cfg.MemoryThresholdPercent > 0) && snapshot.MemoryLimitBytes > 0 {
 		report.MemoryAvailable = true

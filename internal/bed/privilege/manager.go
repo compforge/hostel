@@ -49,7 +49,7 @@ func (m *Manager) Status() Status {
 // SetSelection binds the immutable startup choice before any Bed is prepared.
 func (m *Manager) SetSelection(s Selection) {
 	s.Supported = append([]Level(nil), s.Supported...)
-	m.report.Selection = s
+	m.report.Selection = s.PrivilegeSelection
 }
 
 // Reserve selects a lease before the lifecycle owner persists it. Prepare must

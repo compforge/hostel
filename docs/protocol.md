@@ -3,7 +3,7 @@
 Hostel 的原生 API 与 OpenSandbox Execd adapter 共享 Bed、Pillow 和 Volume 模型。
 协议负责寻址、校验以及结果与错误的表达；资源状态和生命周期由领域拥有。
 
-`github.com/qiankunli/hostel/protocol` 为服务端和 Go 调用方提供 Bed 管理数据定义，覆盖
+`github.com/qiankunli/hostel/protocol` 为服务端和 Go 调用方提供实例与 Bed 管理数据定义，覆盖
 身份、生命周期、Pillow 声明与状态、端口及子系统状态。它只依赖标准库，不包含 client 或运行时资源。
 
 ## 模块与工具链边界
@@ -30,6 +30,18 @@ Hostel 自行生成 ID 唯一标识本地生命周期，避免调用方标识与
 
 内部 `bed` 组合 `protocol.Bed`，保留锁、Spec 和分域状态；`Bed` alias 仅供仓内子系统共享。
 组合的公开部分保存身份，API 快照从各 owner 读取其它字段，不增加第二套可变状态写权。
+
+## 观测接口
+
+| GET 路径 | Go 响应类型 | 使用场景 |
+|---|---|---|
+| `/v1/status` | `protocol.InstanceStatus` | 检查实例能力、压力、资源准入和各子系统状态 |
+| `/v1/beds` | `protocol.InventoryStatus` | 读取同一次采样的 Bed 清单、容量和保留期限 |
+| `/v1/beds/{name}` | `protocol.BedDetail` | 查看单个 Bed 的生命周期、端口映射与子系统诊断 |
+
+调用方将 `schema_version` 与 `protocol.StatusSchemaVersion` 比较。实例压力
+（`instance`）和资源准入（`subsystems.resource.admission`）使用指针，便于识别响应缺失。
+清单的 `instance.retained_until` 为 `null` 时，按 `instance.status` 判断实例是否可回收。
 
 ## 寻址与身份
 

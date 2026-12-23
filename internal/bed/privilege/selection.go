@@ -13,9 +13,10 @@ import (
 
 	hostfacts "github.com/qiankunli/hostel/internal/host/facts"
 	hostprivilege "github.com/qiankunli/hostel/internal/host/privilege"
+	"github.com/qiankunli/hostel/protocol"
 )
 
-type Level string
+type Level = protocol.PrivilegeLevel
 
 const (
 	Shared    Level = "shared"
@@ -27,19 +28,14 @@ const (
 )
 
 type Selection struct {
-	Expected  Level                 `json:"expected"`
-	Effective Level                 `json:"effective"`
-	Supported []Level               `json:"supported"`
-	Reason    string                `json:"reason,omitempty"`
-	Probe     hostfacts.ProbeReport `json:"probe"`
-	Policy    BedUserReport         `json:"user"`
-	User      BedUser               `json:"-"`
+	protocol.PrivilegeSelection
+	User BedUser `json:"-"`
 }
 
 // Resolve owns identity selection independently of the filesystem mechanism.
 // Supplemental groups grant resource access without selecting a shared identity.
 func Resolve(ctx context.Context, facts hostfacts.Snapshot, cfg Config, root string) (Selection, error) {
-	s := Selection{Expected: Dedicated, Effective: Shared}
+	s := Selection{PrivilegeSelection: protocol.PrivilegeSelection{Expected: Dedicated, Effective: Shared}}
 	if err := cfg.Validate(); err != nil {
 		return s, err
 	}
