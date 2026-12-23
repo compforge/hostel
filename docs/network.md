@@ -2,9 +2,14 @@
 
 `internal/bed/network` 负责 Bed 绑定、可选启用策略与状态发布。宿主网络机制按资源归属分工。
 
-- `internal/host/network` 管理 netns、veth、NAT 和 UID 策略租约，负责执行内核操作与回收资源。
+- `internal/host/network` 用 Pool 和 Attachment 管理并发分配、句柄有效性与策略绑定，启动时按记录类型调用对应后端恢复资源。
+- `network/allocation` 持有实例目录锁，校验和持久化分配记录。同一 Carrier、同一次系统启动的记录，只有后端清理成功后才能删除。
+- `network/carrier` 读取宿主机的 MTU、resolver 和内核能力，统一执行网络命令。
+- `network/netns` 创建与回收独立网络命名空间、veth、路由、NAT 和私有 resolver 配置。
+- `network/uid` 管理共享网络中的 UID 策略租约，按 socket UID 安装和回收规则。UID 身份仍由 Privilege 分配。
 - `network/ports` 统一分配端口、绑定同端口的 TCP/UDP 监听器，负责 TCP 转发与监听归属检查。
-- `network/egress` 负责出站策略校验、nft 规则生成、DNS 转发与观测。策略更新和 DNS 动态放行共用同一把锁，防止旧查询结果覆盖新策略。
+- `network/dns` 负责 UDP/TCP 转发、报文校验和查询观测。
+- `network/egress` 负责出站策略校验、nft 规则生成和 DNS 动态授权。策略更新和 DNS 动态放行共用同一把锁，防止旧查询结果覆盖新策略。
 
 分层边界见 [领域与 Host 机制](../AGENTS.md#领域与-host-机制)。
 
@@ -311,7 +316,7 @@ forwarding 配置由 Carrier 提供方决定，Hostel 不将其修改为 1，也
 
 - [TestCarrierForwardingDisabled](../tests/e2e/network_forwarding_test.go)：auto 继续提供 shared Bed，required 拒绝启动，sysctl 保持不变。
 - [TestSharedUIDNetworkPolicyTraffic](../tests/e2e/network_uid_test.go)：`ip_forward=0` 下验证 local/supervisor 的初始策略和运行期更新。
-- [TestUIDPolicyTraffic](../internal/host/network/uid_policy_linux_test.go)：验证 UID 间规则隔离、DNS、连接撤销与 UID 复用。
+- [TestUIDPolicyTraffic](../internal/host/network/uid/traffic_linux_test.go)：验证 UID 间规则隔离、DNS、连接撤销与 UID 复用。
 
 这些用例验证声明的 Linux profile；具体客户内核、capabilities 和 CNI 仍须按实际探测与流量结果核验。
 
@@ -336,6 +341,9 @@ IP/CIDR 拒绝优先于允许；域名拒绝由 Bed DNS 执行，默认拒绝策
 后才返回 DNS 响应。放行地址使用 DNS TTL（最多 300 秒）到期，受每 Bed 4096 个地址上限约束。
 Bed 进程只能向本 Bed DNS gateway 的 53 端口查询；IP 规则控制实际连接，域名规则不解释
 HTTPS、DoH 或已经由调用方掌握的 IP，不能作为 HTTP Host/SNI 校验或 MITM 的替代。
+
+[DNS 转发器](../internal/host/network/dns/) 通过 [ports.ListenPair](../internal/host/network/ports/pair.go) 绑定同端口的 TCP 和 UDP 监听器，待所有查询处理结束后释放端口预留。
+[出站策略](../internal/host/network/egress/dns_policy.go) 在转发前检查域名，在回包前复核策略版本和解析结果。等待上游响应期间不持有策略锁。
 
 策略更新使用原子 nft transaction，明确拒绝保留旧策略，提交结果不确定则报告 unknown；更新清除旧的 DNS 放行集，旧版本下
 尚未返回的 DNS 响应不能重新开放地址。已缓存 DNS 的客户端在收紧规则后可能需要重新解析。

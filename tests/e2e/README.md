@@ -415,7 +415,7 @@ HOSTEL_E2E_REQUIRE_UID_POLICY=1 HOSTEL_E2E_REQUIRE_FORWARDING_DISABLED=1 \
   make e2e E2E_ARGS='-run "^(TestSharedUIDNetworkPolicyTraffic|TestCarrierForwardingDisabled|TestFeaturePoliciesOff)$" -timeout 5m'
 ```
 
-Host 网络包的 `HOSTEL_UID_POLICY_TEST=enabled` / `TestUIDPolicyTraffic` 在同样的独占
+`internal/host/network/uid` 包的 `HOSTEL_UID_POLICY_TEST=enabled` / `TestUIDPolicyTraffic` 在同样的独占
 Linux 条件下验证真实 nft、UDP/TCP DNS 重定向、域名解析后的地址学习、跨 UID DNS
 listener 访问拒绝、TCP/UDP 出站、IPv6 阻断、既有连接撤销和同 UID 重新分配。
 未显式启用时跳过；普通单元测试成功不算已经验证内核执行。不得为准备测试关闭共享节点的 forwarding。

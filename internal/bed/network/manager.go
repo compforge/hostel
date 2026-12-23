@@ -13,8 +13,11 @@ import (
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/tool"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/allocation"
+	"github.com/qiankunli/hostel/internal/host/network/carrier"
 	"github.com/qiankunli/hostel/internal/host/network/egress"
 	"github.com/qiankunli/hostel/internal/host/network/ports"
+	"github.com/qiankunli/hostel/internal/host/network/uid"
 	"github.com/qiankunli/hostel/protocol"
 )
 
@@ -24,7 +27,7 @@ type Status struct {
 	isolationErr error
 }
 
-func networkProbe(p hostnetwork.Probe) protocol.NetworkProbe {
+func networkProbe(p carrier.Probe) protocol.NetworkProbe {
 	return protocol.NetworkProbe{
 		Attempted: p.Attempted, Stage: p.Stage, DurationMS: p.DurationMS,
 		Error: p.Error, Cause: string(p.Cause),
@@ -47,13 +50,13 @@ type Manager struct {
 	mtuOnce          sync.Once
 	mtu              atomic.Pointer[protocol.NetworkMTUStatus]
 	stateDirectory   string
-	allocationsStore *hostnetwork.AllocationStore
+	allocationsStore *allocation.Store
 	portMappings     *PortMappings
 	config           Config
 	ports            *ports.Manager
 	dedicatedUIDs    bool
-	uidPolicies      hostnetwork.UIDPolicyProvider
-	uidProbe         hostnetwork.Probe
+	uidPolicies      uid.Provider
+	uidProbe         carrier.Probe
 	bed.Noop
 	provider    Provider
 	pool        *hostnetwork.Pool
@@ -79,7 +82,7 @@ func (m *Manager) SetDedicatedUIDs(enabled bool) { m.dedicatedUIDs = enabled }
 
 func NewConfigured(ctx context.Context, cfg Config) *Manager {
 	if cfg.MTU == 0 {
-		cfg.MTU = hostnetwork.FallbackMTU
+		cfg.MTU = carrier.FallbackMTU
 	}
 	m := &Manager{config: cfg}
 	if cfg.NetNS.Effective() != tool.Off {
@@ -107,7 +110,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 	}
 	m.mtuOnce.Do(func() {
-		report := hostnetwork.DetectMTU(ctx, m.config.MTU)
+		report := carrier.DetectMTU(ctx, m.config.MTU)
 		m.mtu.Store(&report)
 		if m.pool != nil {
 			m.pool.SetMTU(report.Value)
@@ -128,7 +131,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		return err
 	}
 	if m.Status().Isolation.Level == string(Shared) && m.dedicatedUIDs && m.config.UIDNFT.Effective() != tool.Off && m.uidPolicies == nil {
-		m.uidPolicies, m.uidProbe = hostnetwork.ProbeUIDPolicy(ctx, m.ports, m.allocationsStore)
+		m.uidPolicies, m.uidProbe = uid.Probe(ctx, m.ports, m.allocationsStore)
 		log.Printf("network: tool=uid_nft available=%t stage=%s cause=%s reason=%q", m.uidPolicies != nil, m.uidProbe.Stage, m.uidProbe.Cause, m.uidProbe.Error)
 	}
 	return tool.CheckRequired("network.uid_nft", m.Status().Tools["uid_nft"])
@@ -154,7 +157,7 @@ func (m *Manager) Status() Status {
 func (m *Manager) describe(report hostnetwork.Status) Status {
 	netnsPolicy, uidPolicy := tool.Auto, tool.Auto
 	uidAvailable, dedicated := false, false
-	var uidProbe hostnetwork.Probe
+	var uidProbe carrier.Probe
 	if m != nil {
 		netnsPolicy, uidPolicy = m.config.NetNS.Effective(), m.config.UIDNFT.Effective()
 		uidAvailable, dedicated, uidProbe = m.uidPolicies != nil, m.dedicatedUIDs, m.uidProbe
@@ -183,7 +186,7 @@ func (m *Manager) describe(report hostnetwork.Status) Status {
 		code, reason, probe := "netns_unavailable", report.Reason, report.Probe
 		if netnsPolicy == tool.Off {
 			code, reason = "disabled_by_config", "Network namespace is disabled by configuration"
-			probe = hostnetwork.Probe{Err: hostel.WrapError(hostel.ErrUnavailable, "network namespace disabled", hostel.CauseRequest, ErrUnavailable)}
+			probe = carrier.Probe{Err: hostel.WrapError(hostel.ErrUnavailable, "network namespace disabled", hostel.CauseRequest, ErrUnavailable)}
 		} else if probe.Stage == "forwarding" {
 			code = "ipv4_forwarding_unavailable"
 		}

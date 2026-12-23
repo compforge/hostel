@@ -27,7 +27,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/executor/supervisor"
 	"github.com/qiankunli/hostel/internal/bed/store"
 	"github.com/qiankunli/hostel/internal/bed/tool"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/carrier"
 )
 
 // Config is the hostel runtime configuration. hostel is a generic sandbox
@@ -99,7 +99,7 @@ type Config struct {
 func Load(args []string, explicit Options) (*Config, error) {
 	fs := flag.NewFlagSet("hostel", flag.ContinueOnError)
 	c := &Config{}
-	fs.IntVar(&c.Bed.Network.MTU, "network-mtu", osx.EnvInt("HOSTEL_NETWORK_MTU", hostnetwork.FallbackMTU), "fallback MTU in bytes when egress MTU discovery fails")
+	fs.IntVar(&c.Bed.Network.MTU, "network-mtu", osx.EnvInt("HOSTEL_NETWORK_MTU", carrier.FallbackMTU), "fallback MTU in bytes when egress MTU discovery fails")
 	var configurationSources string
 	fs.StringVar(&configurationSources, "configuration-sources", osx.EnvStr("HOSTEL_CONFIGURATION_SOURCES", "{}"), "JSON object of named configuration directories")
 	fs.StringVar(&c.Addr, "addr", osx.EnvStr("HOSTEL_ADDR", DefaultAddr), "HTTP listen address")

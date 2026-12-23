@@ -11,13 +11,14 @@ import (
 	model "github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/network"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/carrier"
 	"github.com/qiankunli/hostel/protocol"
 )
 
 type failedNetworkProbe struct{ cause hostel.ErrorCause }
 
 func (p failedNetworkProbe) Status() hostnetwork.Status {
-	return hostnetwork.Status{Reason: "carrier prerequisite unavailable", Probe: hostnetwork.Probe{Err: hostel.WrapError(hostel.ErrUnavailable, "carrier prerequisite", p.cause, nil), Stage: "forwarding", Cause: p.cause}}
+	return hostnetwork.Status{Reason: "carrier prerequisite unavailable", Probe: carrier.Probe{Err: hostel.WrapError(hostel.ErrUnavailable, "carrier prerequisite", p.cause, nil), Stage: "forwarding", Cause: p.cause}}
 }
 func (failedNetworkProbe) Acquire(context.Context, string) (network.Attachment, error) {
 	panic("unavailable backend must not allocate")

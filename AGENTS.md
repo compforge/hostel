@@ -142,9 +142,14 @@ internal/
 │   └── resource/      cgroup accounting、carrier admission 与采样循环；未施加 per-Bed limits
 ├── amenity/           daemon 直属独立设施；Manager 维护 Bed ID 到 Tenant ID 的绑定，设施隐藏资源实现
 ├── host/              通用宿主能力；不依赖 Bed/Amenity 模型，不预设使用方
-│   ├── network/       负责 netns、地址、NAT、UID 策略租约与资源回收
+│   ├── network/       Pool、Attachment、策略绑定与启动恢复调度
+│   │   ├── allocation/ 实例目录锁、分配记录校验与持久化
+│   │   ├── carrier/   宿主网络探测、MTU、resolver 配置与内核命令
+│   │   ├── netns/     独立网络命名空间、veth、路由、NAT 与回收
+│   │   ├── uid/       共享网络下按 socket UID 生效的策略租约与回收
 │   │   ├── ports/     端口分配、TCP 转发与监听归属检查
-│   │   └── egress/    出站策略、nft 规则生成、DNS 转发与观测
+│   │   ├── dns/       UDP/TCP 转发、报文校验与查询观测
+│   │   └── egress/    出站策略、DNS 动态授权与 nft 规则生成
 │   ├── process/       持有进程身份期间的服务进程组清理
 │   ├── filesystem/    mount、Landlock、pathshim/PRoot 进程视图与 ptrace 探测
 │   ├── cgroup/        组层次、放置句柄、用量与释放；无 Bed/Executor 组织策略

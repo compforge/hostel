@@ -8,17 +8,17 @@ import (
 	"testing"
 
 	"github.com/qiankunli/hostel/internal/bed"
-	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/dns"
 	"github.com/qiankunli/hostel/protocol"
 )
 
 type observedAttachment struct {
 	orderedPolicies
-	monitor egress.DNSMonitor
+	monitor dns.Monitor
 }
 
 func (p *observedAttachment) Acquire(context.Context, string) (Attachment, error) { return p, nil }
-func (p *observedAttachment) DNSMonitor() *egress.DNSMonitor                      { return &p.monitor }
+func (p *observedAttachment) DNSMonitor() *dns.Monitor                            { return &p.monitor }
 
 func TestDNSLifecycle(t *testing.T) {
 	var logs bytes.Buffer
@@ -51,13 +51,13 @@ func TestDNSFailureLogsQueryName(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&logs)
 	defer log.SetOutput(previous)
-	f := egress.DNSFailure{Stage: "upstream", Reason: "nxdomain", RCode: "NXDOMAIN"}
+	f := dns.Failure{Stage: "upstream", Reason: "nxdomain", RCode: "NXDOMAIN"}
 	logDNSFailure("demo", "bed-1", "uid_nft", f, "service.test.")
 	if !strings.Contains(logs.String(), `qname="service.test."`) || !strings.Contains(logs.String(), "INFO network.dns.query") {
 		t.Fatal(logs.String())
 	}
 	logs.Reset()
-	logDNSFailure("demo", "bed-1", "netns_nft", egress.DNSFailure{Stage: "upstream", Reason: "timeout"}, "name\n.test.")
+	logDNSFailure("demo", "bed-1", "netns_nft", dns.Failure{Stage: "upstream", Reason: "timeout"}, "name\n.test.")
 	if !strings.Contains(logs.String(), `qname="name\n.test."`) || strings.Count(logs.String(), "\n") != 1 {
 		t.Fatal(logs.String())
 	}

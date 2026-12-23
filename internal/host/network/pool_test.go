@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qiankunli/hostel/internal/host/network/dns"
 	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/netns"
 )
 
 type fakeBackend struct {
@@ -19,7 +21,7 @@ type fakeBackend struct {
 	createRelease chan struct{}
 }
 
-func (b *fakeBackend) Create(context.Context, string) (endpoint, error) {
+func (b *fakeBackend) Create(context.Context, string) (netns.Endpoint, error) {
 	b.creates++
 	if b.createStarted != nil {
 		close(b.createStarted)
@@ -40,9 +42,14 @@ type fakeEndpoint struct {
 	closeOnce    sync.Once
 }
 
-func (e *fakeEndpoint) Wrap(cmd *exec.Cmd) { cmd.Args = append([]string{"network"}, cmd.Args...) }
-func (e *fakeEndpoint) Gateway() string    { return "198.18.0.1" }
-func (*fakeEndpoint) ResolverPath() string { return "" }
+func (*fakeEndpoint) Address() string { return "" }
+func (*fakeEndpoint) Update(context.Context, egress.PolicyMutation) (egress.Policy, error) {
+	return egress.Policy{}, egress.ErrUnavailable
+}
+func (*fakeEndpoint) DNSMonitor() *dns.Monitor { return nil }
+func (e *fakeEndpoint) Wrap(cmd *exec.Cmd)     { cmd.Args = append([]string{"network"}, cmd.Args...) }
+func (e *fakeEndpoint) Gateway() string        { return "198.18.0.1" }
+func (*fakeEndpoint) ResolverPath() string     { return "" }
 func (e *fakeEndpoint) Close(context.Context) error {
 	if e.closeStarted != nil {
 		e.closeOnce.Do(func() { close(e.closeStarted) })
@@ -51,7 +58,7 @@ func (e *fakeEndpoint) Close(context.Context) error {
 	e.closed++
 	return e.err
 }
-func testPool(b backend) *Pool {
+func testPool(b netns.Backend) *Pool {
 	return &Pool{report: Status{Available: true, Backend: "netns"}, backend: b, allocations: make(map[string]*attachment), pending: make(map[string]*acquisition)}
 }
 

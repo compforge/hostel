@@ -20,7 +20,9 @@ type policyEndpointForTest struct {
 	control *egress.Controller
 }
 
-func (e *policyEndpointForTest) Policy() *egress.Controller { return e.control }
+func (e *policyEndpointForTest) Update(ctx context.Context, change egress.PolicyMutation) (egress.Policy, error) {
+	return e.control.Update(ctx, change)
+}
 
 func TestNetworkPolicyRejectsRetiredAttachment(t *testing.T) {
 	ctx := t.Context()

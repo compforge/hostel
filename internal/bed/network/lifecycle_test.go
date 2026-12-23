@@ -12,6 +12,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
 	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/uid"
 	"github.com/qiankunli/hostel/protocol"
 )
 
@@ -128,7 +129,7 @@ type fakeUIDPolicies struct {
 	acquireErr error
 }
 
-func (p *fakeUIDPolicies) Acquire(_ context.Context, _ string, uid uint32) (hostnetwork.PolicyLease, error) {
+func (p *fakeUIDPolicies) Acquire(_ context.Context, _ string, uid uint32) (uid.Lease, error) {
 	p.uid = uid
 	return p.lease, p.acquireErr
 }

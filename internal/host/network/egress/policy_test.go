@@ -1,13 +1,10 @@
 package egress
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/netip"
 	"testing"
-
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 func newPolicyForTest() *Controller {
@@ -55,127 +52,6 @@ func TestPolicyRejectsInvalidTargetsAndActions(t *testing.T) {
 		t.Fatalf("policy matching: %+v %v", p, err)
 	}
 }
-func dnsTestMessages(t *testing.T) ([]byte, []byte) {
-	t.Helper()
-	name, _ := dnsmessage.NewName("api.example.com.")
-	query := dnsmessage.Message{Header: dnsmessage.Header{ID: 42}, Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
-	raw, err := query.Pack()
-	if err != nil {
-		t.Fatal(err)
-	}
-	query.Response = true
-	query.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 20}, Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 1}}}}
-	response, err := query.Pack()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw, response
-}
-func TestDNSPolicyPublishesOnlyAfterKernelCommit(t *testing.T) {
-	p := newPolicyForTest()
-	_, err := p.Update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "*.example.com"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	query, response := dnsTestMessages(t)
-	learned := 0
-	p.learn = func(_ context.Context, ips []DNSAddress) error {
-		learned++
-		if len(ips) != 1 || ips[0].IP.String() != "203.0.113.1" {
-			t.Errorf("learned: %+v", ips)
-		}
-		return nil
-	}
-	if _, err := p.exchange(t.Context(), newDNSQuery("udp"), query, func() ([]byte, error) { return response, nil }); err != nil || learned != 1 {
-		t.Fatalf("DNS learn: %v %d", err, learned)
-	}
-	p.learn = func(context.Context, []DNSAddress) error { return errors.New("nft failed") }
-	q := newDNSQuery("udp")
-	if out, err := p.exchange(t.Context(), q, query, func() ([]byte, error) { return response, nil }); err == nil || len(out) > 0 {
-		t.Fatal("DNS response escaped failed kernel update")
-	}
-	if q.Stage != "learn" || q.Reason != "nft_update_failed" {
-		t.Fatalf("learn failure: %+v", q)
-	}
-}
-func TestDNSPolicyAnswerRecords(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		qtype dnsmessage.Type
-		body  dnsmessage.ResourceBody
-		deny  string
-	}{
-		{"IPv4", dnsmessage.TypeA, &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}, "192.0.2.1"},
-		{"IPv6", dnsmessage.TypeAAAA, &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::1").As16()}, "2001:db8::1"},
-		{"alias", dnsmessage.TypeA, &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("cdn.example.com.")}, "cdn.example.com"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			name := dnsmessage.MustNewName("api.example.com.")
-			msg := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: name, Type: tc.qtype, Class: dnsmessage.ClassINET}}}
-			query, err := msg.Pack()
-			if err != nil {
-				t.Fatal(err)
-			}
-			msg.Response = true
-			msg.Answers = []dnsmessage.Resource{{
-				Header: dnsmessage.ResourceHeader{Name: name, Class: dnsmessage.ClassINET, TTL: 30},
-				Body:   tc.body,
-			}}
-			response, err := msg.Pack()
-			if err != nil {
-				t.Fatal(err)
-			}
-			upstream := func() ([]byte, error) { return response, nil }
-			policy := newPolicyForTest()
-			got, err := policy.exchange(t.Context(), newDNSQuery("udp"), query, upstream)
-			if err != nil || !bytes.Equal(got, response) {
-				t.Fatalf("allowed reply changed: %x, %v", got, err)
-			}
-			policy.current.Egress = []Rule{{Action: "deny", Target: tc.deny}}
-			got, err = policy.exchange(t.Context(), newDNSQuery("udp"), query, upstream)
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkDNSFailureReply(t, query, got, dnsmessage.RCodeRefused)
-		})
-	}
-}
-
-func TestPolicyChangeDiscardsInFlightDNS(t *testing.T) {
-	p := newPolicyForTest()
-	query, response := dnsTestMessages(t)
-	out, err := p.exchange(t.Context(), newDNSQuery("udp"), query, func() ([]byte, error) {
-		_, err := p.Update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "deny"}})
-		return response, err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got dnsmessage.Message
-	if err := got.Unpack(out); err != nil || got.RCode != dnsmessage.RCodeRefused || len(got.Answers) > 0 {
-		t.Fatalf("stale reply = %+v %v", got, err)
-	}
-}
-
-func TestFenceRejectsInFlightDNSAndPolicyUpdates(t *testing.T) {
-	p := NewController(Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "*.example.com"}}},
-		func(context.Context, Policy) error { t.Fatal("applied policy after fence"); return nil },
-		func(context.Context, []DNSAddress) error { t.Fatal("learned address after fence"); return nil },
-	)
-	query, response := dnsTestMessages(t)
-	q := newDNSQuery("udp")
-	out, err := p.exchange(t.Context(), q, query, func() ([]byte, error) {
-		p.Fence()
-		return response, nil
-	})
-	var got dnsmessage.Message
-	if err != nil || got.Unpack(out) != nil || got.RCode != dnsmessage.RCodeRefused || len(got.Answers) != 0 || q.Reason != "policy_unavailable" {
-		t.Fatalf("reply after fence: %+v reason=%s err=%v", got, q.Reason, err)
-	}
-	if _, err := p.Update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "allow"}}); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("update after fence: %v", err)
-	}
-}
 
 func TestUncertainCommitCannotBeReadAsEnforced(t *testing.T) {
 	p := newPolicyForTest()
@@ -187,11 +63,8 @@ func TestUncertainCommitCannotBeReadAsEnforced(t *testing.T) {
 		t.Fatalf("uncertain policy reported: %v", err)
 	}
 	// DNS cannot authorize an old-policy grant while the kernel policy is unknown.
-	query, response := dnsTestMessages(t)
-	queried := false
-	_, err := p.exchange(t.Context(), newDNSQuery("udp"), query, func() ([]byte, error) { queried = true; return response, nil })
-	if err != nil || queried {
-		t.Fatalf("unknown policy authorized DNS: %v queried=%t", err, queried)
+	if _, reason := p.CheckQuery("api.example.com."); reason != "policy_unavailable" {
+		t.Fatalf("unknown policy DNS decision: %q", reason)
 	}
 	p.apply = func(context.Context, Policy) error { return nil }
 	status, err := p.Update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "deny"}})

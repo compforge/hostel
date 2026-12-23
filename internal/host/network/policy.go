@@ -24,16 +24,5 @@ func (m *Pool) NetworkPolicy(ctx context.Context, key string, mutation egress.Po
 	if !lease.active || !lease.current() {
 		return egress.Policy{}, egress.ErrUnavailable
 	}
-	provider, ok := lease.endpoint.(interface{ Policy() *egress.Controller })
-	if !ok {
-		return egress.Policy{}, egress.ErrUnavailable
-	}
-	return provider.Policy().Update(ctx, mutation)
-}
-
-func (a *attachment) DNSMonitor() *egress.DNSMonitor {
-	if p, ok := a.endpoint.(egress.DNSProvider); ok {
-		return p.DNSMonitor()
-	}
-	return nil
+	return lease.endpoint.Update(ctx, mutation)
 }
