@@ -111,6 +111,24 @@ func testLinuxNetwork(t *testing.T, mtu int) {
 	if identities[0] == identities[1] {
 		t.Fatal("Networks share a netns")
 	}
+	// Deny a fixture name locally to exercise the gateway without external DNS.
+	if _, err := m.NetworkPolicy(t.Context(), "a", PolicyMutation{Replace: &Policy{DefaultAction: "allow", Egress: []Rule{{Action: "deny", Target: "allowed.test"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	a := m.allocations["a"]
+	for _, transport := range []string{"dns-udp", "dns-tcp"} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestUIDPolicyProbe$")
+		cmd.Env = append(os.Environ(), "HOSTEL_UID_PROBE="+transport, "HOSTEL_UID_ADDRESS="+net.JoinHostPort(a.Gateway(), "53"), "HOSTEL_UID_EXPECT=refuse")
+		if err := a.Enter(cmd); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("gateway DNS: %v %s", err, out)
+		}
+	}
+	if s := a.DNSMonitor().Snapshot(); s.Mode != "gateway" || s.Stats.PolicyDenied != 2 || s.Stats.Forwarded != 0 || m.allocations["b"].DNSMonitor().Snapshot().Stats.Received != 0 {
+		t.Fatalf("gateway DNS: %+v", s)
+	}
 	// Namespace-to-host connectivity survives namespace entry and privilege drop.
 	listener, err := net.Listen("tcp4", net.JoinHostPort(m.allocations["a"].Gateway(), "0"))
 	if err != nil {

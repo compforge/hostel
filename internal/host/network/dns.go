@@ -10,12 +10,15 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/qiankunli/hostel/protocol"
 )
 
 // dnsForwarder preserves the carrier's DNS (including Docker's loopback DNS)
 // without exposing its network namespace to isolated processes. All requests are
 // bounded by a common concurrency limit and timeout; this is not a DNS cache.
 type dnsForwarder struct {
+	monitor    DNSMonitor
 	ports      *PortManager
 	owner      string
 	allocation *PortAllocation
@@ -36,6 +39,8 @@ func (d *dnsForwarder) Start() error {
 	if err := d.bindListeners(); err != nil {
 		return err
 	}
+	d.monitor.settings = DNSSettings{Listen: d.address, Upstreams: d.upstreams, ConcurrencyLimit: cap(d.slots), TimeoutMS: dnsTimeout.Milliseconds()}
+	d.monitor.setState(protocol.DNSListening)
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stop = cancel
 	d.wg.Add(2)
@@ -105,33 +110,41 @@ func (d *dnsForwarder) Close() {
 		_ = d.tcp.Close()
 	}
 	d.wg.Wait()
+	d.monitor.setState(protocol.DNSReleased)
 	if d.allocation != nil {
 		_ = d.allocation.Release()
 	}
 }
 func (d *dnsForwarder) serveUDP(ctx context.Context) {
+	defer d.monitor.setState(protocol.DNSUnknown)
 	for {
 		buf := make([]byte, 65535)
 		n, peer, err := d.udp.ReadFromUDP(buf)
 		if err != nil {
 			return
 		}
+		q := newDNSQuery("udp")
+		d.received()
 		select {
 		case d.slots <- struct{}{}:
 		default:
+			q.fail("admission", "concurrency_limit")
+			d.monitor.record(q)
 			continue
 		}
 		d.wg.Add(1)
 		go func() {
 			defer d.wg.Done()
 			defer func() { <-d.slots }()
-			if response, err := d.exchange(ctx, "udp", buf[:n]); err == nil {
-				_, _ = d.udp.WriteToUDP(response, peer)
-			}
+			d.handle(ctx, q, buf[:n], func(response []byte) error {
+				_, err := d.udp.WriteToUDP(response, peer)
+				return err
+			})
 		}()
 	}
 }
 func (d *dnsForwarder) serveTCP(ctx context.Context) {
+	defer d.monitor.setState(protocol.DNSUnknown)
 	for {
 		conn, err := d.tcp.Accept()
 		if err != nil {
@@ -141,6 +154,9 @@ func (d *dnsForwarder) serveTCP(ctx context.Context) {
 		case d.slots <- struct{}{}:
 		default:
 			_ = conn.Close()
+			q := newDNSQuery("tcp")
+			q.fail("admission", "concurrency_limit")
+			d.monitor.record(q)
 			continue
 		}
 		d.wg.Add(1)
@@ -151,40 +167,86 @@ func (d *dnsForwarder) serveTCP(ctx context.Context) {
 			// One query per connection; clients may reconnect. No idle connection can
 			// retain an admission slot indefinitely.
 			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+			q := newDNSQuery("tcp")
 			var size [2]byte
 			if _, err := io.ReadFull(conn, size[:]); err != nil {
+				q.fail("query", "read_failed")
+				d.monitor.record(q)
 				return
 			}
 			payload := make([]byte, binary.BigEndian.Uint16(size[:]))
 			if _, err := io.ReadFull(conn, payload); err != nil {
+				q.fail("query", "read_failed")
+				d.monitor.record(q)
 				return
 			}
-			response, err := d.exchange(ctx, "tcp", payload)
-			if err != nil {
-				return
-			}
-			binary.BigEndian.PutUint16(size[:], uint16(len(response)))
-			_, _ = conn.Write(append(size[:], response...))
+			d.received()
+			d.handle(ctx, q, payload, func(response []byte) error {
+				binary.BigEndian.PutUint16(size[:], uint16(len(response)))
+				_, err := conn.Write(append(size[:], response...))
+				return err
+			})
 		}()
 	}
 }
-func (d *dnsForwarder) exchange(ctx context.Context, protocol string, payload []byte) ([]byte, error) {
-	if d.policy != nil {
-		return d.policy.exchange(ctx, payload, func() ([]byte, error) { return d.exchangeUpstream(ctx, protocol, payload) })
-	}
-	return d.exchangeUpstream(ctx, protocol, payload)
+
+func (d *dnsForwarder) received() {
+	d.monitor.mu.Lock()
+	d.monitor.status.Stats.Received++
+	d.monitor.mu.Unlock()
 }
 
-func (d *dnsForwarder) exchangeUpstream(ctx context.Context, protocol string, payload []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+func (d *dnsForwarder) handle(ctx context.Context, q *dnsQuery, payload []byte, write func([]byte) error) {
+	upstream := func() ([]byte, error) { return d.exchangeUpstream(ctx, q, payload) }
+	var response []byte
+	var err error
+	if d.policy != nil {
+		response, err = d.policy.exchange(ctx, q, payload, upstream)
+	} else {
+		response, err = upstream()
+	}
+	if err != nil {
+		d.monitor.record(q)
+		return
+	}
+	// A slow log sink must not delay a negative answer to the resolver.
+	err = write(response)
+	if err == nil {
+		d.monitor.mu.Lock()
+		d.monitor.status.Stats.Replied++
+		d.monitor.mu.Unlock()
+	}
+	d.monitor.record(q)
+	if err != nil {
+		q.fail("reply", "write_failed")
+		d.monitor.record(q)
+	}
+}
+
+func (d *dnsForwarder) exchangeUpstream(ctx context.Context, q *dnsQuery, payload []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
 	defer cancel()
+	d.monitor.mu.Lock()
+	d.monitor.status.Stats.Forwarded++
+	d.monitor.mu.Unlock()
 	var last error
+	deadline, _ := ctx.Deadline()
 	for _, address := range d.upstreams {
-		result, err := dnsExchange(ctx, protocol, address, payload)
+		// Keep attribution on the last resolver with time left to perform I/O.
+		if ctx.Err() == nil && time.Now().Before(deadline) {
+			q.Upstream = address
+		}
+		result, err := dnsExchange(ctx, q.Protocol, address, payload)
 		if err == nil {
 			return result, nil
 		}
 		last = err
+	}
+	var netErr net.Error
+	if errors.Is(last, context.DeadlineExceeded) || (errors.As(last, &netErr) && netErr.Timeout()) {
+		q.fail("upstream", "timeout")
+	} else {
+		q.fail("upstream", "transport_error")
 	}
 	return nil, last
 }

@@ -68,9 +68,48 @@ type EgressStatus struct {
 	Diagnostic *NetworkDiagnostic `json:"diagnostic,omitempty"`
 }
 
+type DNSState string
+
+const (
+	DNSPending   DNSState = "pending"
+	DNSListening DNSState = "listening"
+	DNSUnmanaged DNSState = "unmanaged"
+	DNSUnknown   DNSState = "unknown"
+	DNSReleased  DNSState = "released"
+)
+
+// DNSStatus describes the local forwarder for one network allocation.
+// +spec=`Only Bed detail reports DNS mode, listener state and counters. Listening does not imply that upstream resolution works.`
+// +link=component://docs/network.md
+type DNSStatus struct {
+	Mode  string   `json:"mode"`
+	State DNSState `json:"state"`
+	Stats DNSStats `json:"stats"`
+}
+
+// DNSStats always includes the three traffic counters. Omitted error counts are zero.
+type DNSStats struct {
+	Received               uint64 `json:"received"`
+	Forwarded              uint64 `json:"forwarded"`
+	Replied                uint64 `json:"replied"`
+	OverloadDropped        uint64 `json:"overload_dropped,omitempty"`
+	InvalidQuery           uint64 `json:"invalid_query,omitempty"`
+	PolicyDenied           uint64 `json:"policy_denied,omitempty"`
+	UpstreamTimeout        uint64 `json:"upstream_timeout,omitempty"`
+	UpstreamTransportError uint64 `json:"upstream_transport_error,omitempty"`
+	UpstreamNXDomain       uint64 `json:"upstream_nxdomain,omitempty"`
+	UpstreamServFail       uint64 `json:"upstream_servfail,omitempty"`
+	UpstreamRefused        uint64 `json:"upstream_refused,omitempty"`
+	UpstreamOtherError     uint64 `json:"upstream_other_error,omitempty"`
+	InvalidResponse        uint64 `json:"invalid_response,omitempty"`
+	LearnFailed            uint64 `json:"learn_failed,omitempty"`
+	ReplyFailed            uint64 `json:"reply_failed,omitempty"`
+}
+
 type NetworkStatus struct {
 	Isolation NetworkIsolationStatus `json:"isolation"`
 	Egress    EgressStatus           `json:"egress"`
+	DNS       *DNSStatus             `json:"dns,omitempty"`
 }
 
 type StoreStatus struct {

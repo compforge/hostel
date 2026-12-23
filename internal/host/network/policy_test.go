@@ -85,18 +85,22 @@ func TestDNSPolicyPublishesOnlyAfterKernelCommit(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := p.exchange(t.Context(), query, func() ([]byte, error) { return response, nil }); err != nil || learned != 1 {
+	if _, err := p.exchange(t.Context(), newDNSQuery("udp"), query, func() ([]byte, error) { return response, nil }); err != nil || learned != 1 {
 		t.Fatalf("DNS learn: %v %d", err, learned)
 	}
 	p.learn = func(context.Context, []dnsAddress) error { return errors.New("nft failed") }
-	if out, err := p.exchange(t.Context(), query, func() ([]byte, error) { return response, nil }); err == nil || len(out) > 0 {
+	q := newDNSQuery("udp")
+	if out, err := p.exchange(t.Context(), q, query, func() ([]byte, error) { return response, nil }); err == nil || len(out) > 0 {
 		t.Fatal("DNS response escaped failed kernel update")
+	}
+	if q.Stage != "learn" || q.Reason != "nft_update_failed" {
+		t.Fatalf("learn failure: %+v", q)
 	}
 }
 func TestPolicyChangeDiscardsInFlightDNS(t *testing.T) {
 	p := newPolicyForTest()
 	query, response := dnsTestMessages(t)
-	out, err := p.exchange(t.Context(), query, func() ([]byte, error) {
+	out, err := p.exchange(t.Context(), newDNSQuery("udp"), query, func() ([]byte, error) {
 		_, err := p.update(t.Context(), PolicyMutation{Replace: &Policy{DefaultAction: "deny"}})
 		return response, err
 	})
@@ -159,7 +163,7 @@ func TestUncertainCommitCannotBeReadAsEnforced(t *testing.T) {
 	// DNS cannot authorize an old-policy grant while the kernel policy is unknown.
 	query, response := dnsTestMessages(t)
 	queried := false
-	_, err := p.exchange(t.Context(), query, func() ([]byte, error) { queried = true; return response, nil })
+	_, err := p.exchange(t.Context(), newDNSQuery("udp"), query, func() ([]byte, error) { queried = true; return response, nil })
 	if err != nil || queried {
 		t.Fatalf("unknown policy authorized DNS: %v queried=%t", err, queried)
 	}

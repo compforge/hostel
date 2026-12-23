@@ -104,6 +104,7 @@ func (b *uidPolicyBackend) Acquire(ctx context.Context, key string, uid uint32) 
 	e.dns = newDNSForwarder("127.0.0.1", b.upstreams)
 	e.dns.address, e.dns.ports, e.dns.owner = "127.0.0.1:0", b.ports, e.name+"/dns"
 	e.dns.policy = e.policy
+	e.dns.monitor.status.Mode = "uid_redirect"
 	b.leases[uid] = e // Own partial allocation before any mutation.
 	if err := e.dns.Start(); err != nil {
 		return e, err
@@ -134,6 +135,8 @@ func (e *uidPolicyLease) learn(ctx context.Context, addresses []dnsAddress) erro
 func (e *uidPolicyLease) Update(ctx context.Context, change PolicyMutation) (Policy, error) {
 	return e.policy.update(ctx, change)
 }
+func (e *uidPolicyLease) DNSMonitor() *DNSMonitor { return &e.dns.monitor }
+
 func (e *uidPolicyLease) Close(ctx context.Context) error {
 	e.closeMu.Lock()
 	defer e.closeMu.Unlock()

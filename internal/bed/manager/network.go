@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 
+	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/network"
 	"github.com/qiankunli/hostel/protocol"
 )
@@ -20,6 +21,10 @@ func (m *Manager) SetNetworkManager(manager *network.Manager) {
 	manager.SetDedicatedUIDs(m.privileges.Status().BedUser.Strategy == "per_bed")
 	m.network = manager
 }
+func (m *Manager) BedNetworkStatus(b *bed.Bed, status protocol.NetworkStatus) protocol.NetworkStatus {
+	return m.network.BedStatus(b, status)
+}
+
 func (m *Manager) NetworkReport() network.Status { return m.network.Status() }
 
 // The shared browser remains outside the Bed namespace. Its Bed-scoped API
