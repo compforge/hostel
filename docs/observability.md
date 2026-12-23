@@ -112,8 +112,8 @@ bed core
 例如 `policy/domain_denied` 和 `upstream/refused` 都会产生 REFUSED。
 搜索后缀展开可产生正常的 NXDOMAIN，因此该类用 INFO，其余用 WARN。单次负响应不能证明应用解析失败。
 
-查询名默认隐藏。仅在诊断期间用 `--log-dns-names` 或 `HOSTEL_LOG_DNS_NAMES=true` 在启动时开启。
-该开关影响实例内所有 Bed 的采样异常日志，可能暴露业务域名。API 和释放汇总始终省略查询名。
+`network.dns.query` 默认用 `qname` 记录已解析出的查询名，便于按域名定位问题。
+在读取或解析查询名前发生的异常会省略该字段。API 和释放汇总始终省略查询名。
 
 ### 生命周期与执行
 

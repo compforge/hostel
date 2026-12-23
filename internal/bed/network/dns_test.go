@@ -43,18 +43,19 @@ func TestDNSLifecycle(t *testing.T) {
 	}
 }
 
-func TestDNSNamesOptIn(t *testing.T) {
+func TestDNSFailureLogsQueryName(t *testing.T) {
 	var logs bytes.Buffer
 	previous := log.Writer()
 	log.SetOutput(&logs)
 	defer log.SetOutput(previous)
 	f := protocol.DNSFailure{Stage: "upstream", Reason: "nxdomain", RCode: "NXDOMAIN"}
-	logDNSFailure("demo", "bed-1", "uid_nft", f, "private.test.", false)
-	if strings.Contains(logs.String(), "private.test.") || !strings.Contains(logs.String(), "INFO network.dns.query") {
+	logDNSFailure("demo", "bed-1", "uid_nft", f, "service.test.")
+	if !strings.Contains(logs.String(), `qname="service.test."`) || !strings.Contains(logs.String(), "INFO network.dns.query") {
 		t.Fatal(logs.String())
 	}
-	logDNSFailure("demo", "bed-1", "uid_nft", f, "private.test.", true)
-	if !strings.Contains(logs.String(), `qname="private.test."`) {
+	logs.Reset()
+	logDNSFailure("demo", "bed-1", "netns_nft", protocol.DNSFailure{Stage: "upstream", Reason: "timeout"}, "name\n.test.")
+	if !strings.Contains(logs.String(), `qname="name\n.test."`) || strings.Count(logs.String(), "\n") != 1 {
 		t.Fatal(logs.String())
 	}
 }

@@ -7,14 +7,12 @@ import (
 )
 
 type Config struct {
-	LogDNSNames   bool
 	PublicGID     int
 	NetNS, UIDNFT tool.Policy
 	// MTU is used only when startup egress MTU discovery fails.
 	MTU int
 }
 type Options struct {
-	LogDNSNames   *bool
 	NetNS, UIDNFT *tool.Policy
 	MTU           *int
 }

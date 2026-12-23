@@ -99,7 +99,6 @@ type Config struct {
 func Load(args []string, explicit Options) (*Config, error) {
 	fs := flag.NewFlagSet("hostel", flag.ContinueOnError)
 	c := &Config{}
-	fs.BoolVar(&c.Bed.Network.LogDNSNames, "log-dns-names", osx.EnvBool("HOSTEL_LOG_DNS_NAMES", false), "include query names in sampled DNS failure logs")
 	fs.IntVar(&c.Bed.Network.MTU, "network-mtu", osx.EnvInt("HOSTEL_NETWORK_MTU", hostnetwork.FallbackMTU), "fallback MTU in bytes when egress MTU discovery fails")
 	var configurationSources string
 	fs.StringVar(&configurationSources, "configuration-sources", osx.EnvStr("HOSTEL_CONFIGURATION_SOURCES", "{}"), "JSON object of named configuration directories")

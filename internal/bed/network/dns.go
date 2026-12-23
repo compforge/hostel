@@ -40,9 +40,8 @@ func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
 		log.Printf("network.dns.unmanaged bed=%s id=%s isolation=%s backend=%s reason=no_forwarder", name, id, state.Network.Isolation.Level, backend)
 		return
 	}
-	logNames := m.config.LogDNSNames
 	monitor.SetFailureLogger(func(f protocol.DNSFailure, qname string) {
-		logDNSFailure(name, id, backend, f, qname, logNames)
+		logDNSFailure(name, id, backend, f, qname)
 	})
 	m.hookMu.Lock()
 	a.dns = monitor
@@ -52,13 +51,13 @@ func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
 	log.Printf("network.dns.ready bed=%s id=%s isolation=%s backend=%s uid=%d mode=%s listen=%s upstreams=%v protocols=udp,tcp concurrency_limit=%d timeout_ms=%d", name, id, state.Network.Isolation.Level, backend, state.Privilege.UID, s.Mode, s.Listen, s.Upstreams, s.ConcurrencyLimit, s.TimeoutMS)
 }
 
-func logDNSFailure(name, id, backend string, f protocol.DNSFailure, qname string, logNames bool) {
+func logDNSFailure(name, id, backend string, f protocol.DNSFailure, qname string) {
 	level := "WARN"
 	if f.Reason == "nxdomain" {
 		level = "INFO"
 	}
 	extra := ""
-	if logNames && qname != "" {
+	if qname != "" {
 		extra = fmt.Sprintf(" qname=%q", qname)
 	}
 	log.Printf("%s network.dns.query bed=%s id=%s backend=%s protocol=%s qtype=%s upstream=%s stage=%s reason=%s rcode=%s duration_ms=%d%s", level, name, id, backend, f.Protocol, f.QType, f.Upstream, f.Stage, f.Reason, f.RCode, f.DurationMS, extra)
