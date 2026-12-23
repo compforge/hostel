@@ -55,17 +55,23 @@ const (
 	EgressReleased   EgressState = "released"
 )
 
+// EgressSummary is the enforcement view in Bed detail. Policy documents
+// are read separately, even when enforcement is unavailable.
+type EgressSummary struct {
+	Backend    string             `json:"backend"`
+	State      EgressState        `json:"state"`
+	Scope      string             `json:"scope"`
+	Diagnostic *NetworkDiagnostic `json:"diagnostic,omitempty"`
+}
+
 // EgressStatus reports the last confirmed realization, not a connectivity probe.
 //
 // +spec=`Backend selection does not imply enforcement; effective is null when the installed policy is unknown or absent.`
 // +link=`docs/network.md#状态契约`
 type EgressStatus struct {
-	Backend    string             `json:"backend"`
-	State      EgressState        `json:"state"`
-	Scope      string             `json:"scope"`
-	Requested  *NetworkPolicy     `json:"requested"`
-	Effective  *NetworkPolicy     `json:"effective"`
-	Diagnostic *NetworkDiagnostic `json:"diagnostic,omitempty"`
+	EgressSummary
+	Requested *NetworkPolicy `json:"requested"`
+	Effective *NetworkPolicy `json:"effective"`
 }
 
 type DNSState string
@@ -108,7 +114,7 @@ type DNSStats struct {
 
 type NetworkStatus struct {
 	Isolation NetworkIsolationStatus `json:"isolation"`
-	Egress    EgressStatus           `json:"egress"`
+	Egress    EgressSummary          `json:"egress"`
 	DNS       *DNSStatus             `json:"dns,omitempty"`
 }
 

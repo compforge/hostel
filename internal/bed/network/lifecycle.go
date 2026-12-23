@@ -49,7 +49,10 @@ func (m *Manager) Prepare(ctx context.Context, b *bed.Bed) (err error) {
 	if err != nil {
 		return err
 	}
-	m.status.Set(b, bed.NetworkStatus{Egress: protocol.EgressStatus{Backend: "none", State: protocol.EgressPending, Scope: "bed_processes", Requested: ToModel(desired)}})
+	m.status.Set(b, bed.NetworkStatus{Egress: protocol.EgressStatus{
+		EgressSummary: protocol.EgressSummary{Backend: "none", State: protocol.EgressPending, Scope: "bed_processes"},
+		Requested:     ToModel(desired),
+	}})
 	stage := "isolation"
 	defer func() {
 		if err != nil {

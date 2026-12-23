@@ -38,6 +38,7 @@ type Status struct {
 	DefaultSync         SyncKind `json:"default_sync"`
 	Backend             string   `json:"backend"`
 	TransfersConfigured bool     `json:"transfers_configured"`
+	TransferInstanceID  string   `json:"transfer_instance_id"`
 }
 
 func (s *Manager) Status() Status {
@@ -48,7 +49,7 @@ func (s *Manager) Status() Status {
 	if s.cfg.Bucket != "" {
 		backend = "s3"
 	}
-	return Status{DefaultSync: s.defaultSync, Backend: backend, TransfersConfigured: s.cfg.Bucket != ""}
+	return Status{DefaultSync: s.defaultSync, Backend: backend, TransfersConfigured: s.cfg.Bucket != "", TransferInstanceID: s.TransferInstanceID()}
 }
 
 func NewManager(ctx context.Context, cfg Config) (*Manager, error) {

@@ -94,13 +94,13 @@ func TestCarrierForwardingDisabled(t *testing.T) {
 			}
 			must2xx(t, "Bed realized guarantees", response)
 			b := detail.Status.Subsystems
-			if detail.Status.Isolation.Effective != protocol.Dorm || b.Network.Isolation.Diagnostic.Cause != "carrier" || b.Network.Egress.State != "unenforced" || b.Network.Egress.Requested == nil || b.Network.Egress.Effective != nil || b.Filesystem.Room != status.Subsystems.Filesystem.Room {
+			if detail.Status.Isolation.Effective != protocol.Dorm || b.Network.Isolation.Diagnostic.Cause != "carrier" || b.Filesystem.Room != status.Subsystems.Filesystem.Room {
 				t.Fatalf("Bed hid the gap or weakened filesystem: %+v", detail.Status)
 			}
 			if n.Isolation.Diagnostic == nil || n.Isolation.Diagnostic.Stage != "forwarding" || n.Egress.Backend != "none" || n.Egress.Diagnostic == nil || n.Egress.Diagnostic.Code != "disabled_by_config" {
 				t.Fatalf("instance mixed isolation and egress: %+v", n)
 			}
-			if b.Network.Egress.State != protocol.EgressUnenforced || b.Network.Egress.Backend != "none" || b.Network.Egress.Effective != nil || b.Network.Egress.Diagnostic.Code != "disabled_by_config" {
+			if b.Network.Egress.State != protocol.EgressUnenforced || b.Network.Egress.Backend != "none" || b.Network.Egress.Diagnostic == nil || b.Network.Egress.Diagnostic.Code != "disabled_by_config" {
 				t.Fatalf("Bed egress misreported: %+v", b.Network)
 			}
 			var policy protocol.EgressStatus
@@ -109,7 +109,7 @@ func TestCarrierForwardingDisabled(t *testing.T) {
 				t.Fatal(err)
 			}
 			must2xx(t, "unenforced policy", response)
-			if policy.Effective != nil || !reflect.DeepEqual(policy, b.Network.Egress) {
+			if policy.Requested == nil || policy.Requested.DefaultAction != "deny" || policy.Effective != nil || !reflect.DeepEqual(policy.EgressSummary, b.Network.Egress) {
 				t.Fatalf("policy invented enforcement: %+v", policy)
 			}
 			result, response := c.command(t, name, map[string]any{"command": "printf forwarding-gap-reported", "timeout": 5000})

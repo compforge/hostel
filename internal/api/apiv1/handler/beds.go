@@ -192,49 +192,6 @@ func (s *Handler) bedDelete(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
-// GET /v1/beds/capabilities — what this hostel can do (SDK feature detection).
-func (s *Handler) capabilities(c *gin.Context) {
-	iso := s.mgr.Isolator()
-	resources := s.mgr.ResourceReport()
-	amenities := map[string]string{} // name → lifecycle state
-	for name, state := range s.mgr.Amenities().States() {
-		amenities[name] = state
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"isolator":                       iso.Name(),
-		"isolator_ok":                    iso.Available(),
-		"process_view":                   processView(iso),
-		"executor_backend":               s.mgr.ExecutorBackend(),
-		"max_beds":                       s.mgr.MaxBeds(),
-		"max_pinned_beds":                s.mgr.MaxPinnedBeds(),
-		"bed_pressure_threshold_percent": s.mgr.BedPressureThresholdPercent(),
-		"persistence":                    s.mgr.SyncName(),
-		"volume_persistence":             true,
-		"bed_pillows":                    true,
-		"transfer_syncs":                 []string{"copy", "restic"},
-		"file_transfers":                 s.mgr.TransfersConfigured(),
-		"transfer_instance_id":           s.mgr.TransferInstanceID(),
-		"network":                        s.mgr.NetworkReport(),
-		"network_policy":                 true,
-		"resource_accounting": gin.H{
-			"backend":   resources.Backend,
-			"available": resources.Available,
-			"reason":    resources.Reason,
-		},
-		"resource_admission": resourceAdmissionView(s.mgr.ResourceAdmissionReport()),
-		"files":              true,
-		"directories":        true,
-		"command":            true,
-		"session":            true,
-		"beds":               true,
-		"amenities":          amenities, // name → unavailable|idle|running
-		// Explicitly-not-yet capabilities, so SDKs don't probe blindly.
-		"pty":            false,
-		"code":           false,
-		"overlay_commit": false,
-	})
-}
-
 // POST /v1/beds/:bedId/checkpoint — snapshot the bed's workspace now, without
 // tearing it down. 200 with the persistence backend on success.
 func (s *Handler) bedCheckpoint(c *gin.Context) {

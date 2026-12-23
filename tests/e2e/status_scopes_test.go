@@ -16,7 +16,7 @@ import (
 // Status reads expose global domain facts and only the tenants bound to the
 // selected Bed. Polling must neither allocate a tenant nor renew Bed activity.
 //
-// +case:id=status_mtu_contract,desc=`Read status from a real daemon`,expect=`Schema 14 exposes the startup MTU value and its detected or fallback attribution`
+// +case:id=status_mtu_contract,desc=`Read status from a real daemon`,expect=`Schema 15 exposes the startup MTU value and its detected or fallback attribution`
 func TestStatusScopesAndTenantIdentity(t *testing.T) {
 	assertSubsystems := func(scope string, got map[string]json.RawMessage, want ...string) {
 		t.Helper()
@@ -119,7 +119,7 @@ func TestStatusScopesAndTenantIdentity(t *testing.T) {
 	if global.Combinations != nil {
 		t.Fatal("status must report final subsystems, not startup attempt history")
 	}
-	if global.Schema != 14 || global.Amenities["mcp"].Tenants != 1 {
+	if global.Schema != 15 || global.Amenities["mcp"].Tenants != 1 {
 		t.Fatalf("global status: %+v", global)
 	}
 	assertSubsystems("instance", global.Subsystems,

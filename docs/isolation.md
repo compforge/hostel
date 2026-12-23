@@ -348,7 +348,7 @@ Executor 替换不改变该 resident Bed 的网络身份；能力不可用时共
 Privilege 与 Network 分别报告自己的 supported 和最终选择结果；启动组合失败原因通过日志排查。
 状态 schema 见 [observability.md](observability.md)；文件机制从 `subsystems.filesystem` 查询。
 诊断接口还报告 workspace 进程视图和网络作用域；
-health / capabilities 还报告资源记账、准入与设施可用性。各投影的边界见
+health / status 还报告资源记账、准入与设施可用性。各投影的边界见
 [observability.md](observability.md)，具体字段由 API 和配置代码维护。当前没有一个
 “已隔离”布尔值能代表上述全部保证。Bed Ready 表示初始化完成，不等于所有维度达到理想状态。
 

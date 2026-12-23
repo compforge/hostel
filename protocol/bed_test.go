@@ -37,7 +37,7 @@ func TestBedDetailWireContract(t *testing.T) {
 		t.Fatal("activity kinds lost")
 	}
 	n := bed.Status.Subsystems.Network
-	if n.Isolation.Level != "shared" || n.Isolation.Room != protocol.Dorm || n.Egress.Backend != "none" || n.Egress.State != protocol.EgressUnenforced || n.Egress.Effective != nil || n.Egress.Requested.DefaultAction != "allow" {
+	if n.Isolation.Level != "shared" || n.Isolation.Room != protocol.Dorm || n.Egress.Backend != "none" || n.Egress.State != protocol.EgressUnenforced || n.Egress.Scope != "bed_processes" {
 		t.Fatalf("network dimensions: %+v", n)
 	}
 	encoded, err := json.Marshal(bed)

@@ -197,5 +197,5 @@ Transfer 在 `/v1/beds/{bed}/transfers` 下管理。普通上传下载通过 HTT
 状态包含操作及实例身份、state、files、bytes 和起止时间；终态为 succeeded、failed、
 canceled，超时属于 failed。错误经过脱敏，不返回宿主路径、凭据或原始 SDK 错误正文。
 POST 的 instance_id 和 DELETE 的同名 query 可绑定目标实例，不符返回 409；响应头
-X-Hostel-Transfer-Instance 提供当前实例身份，包括 404。file_transfers capability 仅表示
-已配置 bucket，不证明远端可达或授权成功；实际支持的策略由 transfer_syncs 报告。
+X-Hostel-Transfer-Instance 提供当前实例身份，包括 404。`/v1/status` 的 `subsystems.store.transfers_configured` 仅表示
+已配置 bucket，不证明远端可达或授权成功；实际支持的策略由 `capabilities.transfer_syncs` 报告。

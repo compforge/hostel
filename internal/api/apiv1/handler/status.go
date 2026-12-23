@@ -28,8 +28,12 @@ func newStatusObserver(host facts.Snapshot, beds *manager.Manager, amenities *am
 func (o statusObserver) Status() apiview.InstanceStatus {
 	return apiview.InstanceStatus{
 		SchemaVersion: apiview.StatusSchemaVersion,
-		Host:          apiview.Host{Fact: o.host, Status: apiview.HostStatus{Ports: o.beds.PortStatus()}},
-		Status:        o.beds.Status(), Amenities: o.amenities.Status(),
+		Capabilities: apiview.Capabilities{
+			BedPillows: true, VolumePersistence: true, NetworkPolicy: true,
+			TransferSyncs: []string{"copy", "restic"},
+		},
+		Host:   apiview.Host{Fact: o.host, Status: apiview.HostStatus{Ports: o.beds.PortStatus()}},
+		Status: o.beds.Status(), Amenities: o.amenities.Status(),
 	}
 }
 
