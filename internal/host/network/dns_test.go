@@ -53,7 +53,20 @@ func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
 	if err := d.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer func() {
+		d.Close()
+		if t.Failed() {
+			return
+		}
+		s := d.monitor.Snapshot()
+		if s.Stats.Received != 2 || s.Stats.Forwarded != 2 || s.Stats.Replied != 2 || s.LastFailure != nil {
+			t.Fatalf("successful exchanges: %+v", s)
+		}
+		s.Upstreams[0] = "mutated"
+		if d.monitor.Snapshot().Upstreams[0] != tcp.Addr().String() {
+			t.Fatal("upstreams not detached")
+		}
+	}()
 	for _, tc := range []struct{ protocol, address string }{{"udp", d.udp.LocalAddr().String()}, {"tcp", d.tcp.Addr().String()}} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		payload := []byte{12, 34, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}

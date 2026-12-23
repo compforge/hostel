@@ -21,20 +21,27 @@ func refusedDNS(query dnsmessage.Message) ([]byte, error) {
 	return query.Pack()
 }
 
-func (p *policyControl) exchange(ctx context.Context, payload []byte, upstream func() ([]byte, error)) ([]byte, error) {
+func (p *policyControl) exchange(ctx context.Context, q *dnsQuery, payload []byte, upstream func() ([]byte, error)) ([]byte, error) {
 	var query dnsmessage.Message
 	if err := query.Unpack(payload); err != nil {
+		q.fail("query", "invalid_query")
 		return nil, err
 	}
 	if query.Header.Response || len(query.Questions) != 1 {
+		q.fail("query", "invalid_query")
 		return nil, fmt.Errorf("network: expected one DNS question")
 	}
+	q.question(query.Questions[0])
 	p.mu.Lock()
 	revision := p.revision
-	allowed := !p.closed && !p.uncertain && p.current.domainAction(query.Questions[0].Name.String()) == "allow"
+	available := !p.closed && !p.uncertain
+	allowed := available && p.current.domainAction(q.name) == "allow"
 	p.mu.Unlock()
+	if !available {
+		return q.refused(query, "policy_unavailable")
+	}
 	if !allowed {
-		return refusedDNS(query)
+		return q.refused(query, "domain_denied")
 	}
 	data, err := upstream()
 	if err != nil {
@@ -42,15 +49,20 @@ func (p *policyControl) exchange(ctx context.Context, payload []byte, upstream f
 	}
 	var answer dnsmessage.Message
 	if err := answer.Unpack(data); err != nil {
+		q.fail("response", "invalid_response")
 		return nil, err
 	}
 	if !answer.Header.Response || answer.Header.ID != query.Header.ID || len(answer.Questions) != 1 || answer.Questions[0] != query.Questions[0] {
+		q.fail("response", "invalid_response")
 		return nil, fmt.Errorf("network: mismatched DNS response")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed || p.uncertain || p.revision != revision {
-		return refusedDNS(query)
+	if p.closed || p.uncertain {
+		return q.refused(query, "policy_unavailable")
+	}
+	if p.revision != revision {
+		return q.refused(query, "policy_changed")
 	}
 	var addresses []dnsAddress
 	for _, record := range answer.Answers {
@@ -61,7 +73,7 @@ func (p *policyControl) exchange(ctx context.Context, payload []byte, upstream f
 			explicit := p.current
 			explicit.DefaultAction = "allow"
 			if explicit.domainAction(cname.CNAME.String()) == "deny" {
-				return refusedDNS(query)
+				return q.refused(query, "cname_denied")
 			}
 		}
 		var ip netip.Addr
@@ -75,7 +87,7 @@ func (p *policyControl) exchange(ctx context.Context, payload []byte, upstream f
 			continue
 		}
 		if p.current.deniesIP(ip) {
-			return refusedDNS(query)
+			return q.refused(query, "ip_denied")
 		}
 		ttl := min(record.Header.TTL, 300)
 		if ttl == 0 {
@@ -98,6 +110,7 @@ func (p *policyControl) exchange(ctx context.Context, payload []byte, upstream f
 			learned[address.IP] = now.Add(time.Duration(address.TTL) * time.Second)
 		}
 		if len(learned) > 4096 {
+			q.fail("learn", "address_limit")
 			return nil, fmt.Errorf("network: DNS policy address limit reached")
 		}
 		entries := make([]dnsAddress, 0, len(learned))
@@ -105,9 +118,11 @@ func (p *policyControl) exchange(ctx context.Context, payload []byte, upstream f
 			entries = append(entries, dnsAddress{IP: ip, TTL: uint32(max(1, expires.Sub(now).Seconds()))})
 		}
 		if err := p.learn(ctx, entries); err != nil {
+			q.fail("learn", "nft_update_failed")
 			return nil, err
 		}
 		p.learned = learned
 	}
+	q.response(answer.RCode)
 	return data, nil
 }

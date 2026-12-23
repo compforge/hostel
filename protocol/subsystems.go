@@ -1,5 +1,7 @@
 package protocol
 
+import "time"
+
 type PrivilegeStatus struct {
 	SupplementaryGIDs []int  `json:"supplementary_gids,omitempty"`
 	UID               uint32 `json:"uid"`
@@ -68,7 +70,48 @@ type EgressStatus struct {
 	Diagnostic *NetworkDiagnostic `json:"diagnostic,omitempty"`
 }
 
+// DNSStatus covers one network allocation. A reply can carry a negative RCODE.
+type DNSStatus struct {
+	ConcurrencyLimit int         `json:"concurrency_limit"`
+	TimeoutMS        int64       `json:"timeout_ms"`
+	Mode             string      `json:"mode"`
+	Listen           string      `json:"listen"`
+	Upstreams        []string    `json:"upstreams"`
+	Stats            DNSStats    `json:"stats"`
+	LastFailure      *DNSFailure `json:"last_failure,omitempty"`
+}
+
+type DNSStats struct {
+	Received               uint64 `json:"received"`
+	Forwarded              uint64 `json:"forwarded"`
+	Replied                uint64 `json:"replied"`
+	OverloadDropped        uint64 `json:"overload_dropped"`
+	InvalidQuery           uint64 `json:"invalid_query"`
+	PolicyDenied           uint64 `json:"policy_denied"`
+	UpstreamTimeout        uint64 `json:"upstream_timeout"`
+	UpstreamTransportError uint64 `json:"upstream_transport_error"`
+	UpstreamNXDomain       uint64 `json:"upstream_nxdomain"`
+	UpstreamServFail       uint64 `json:"upstream_servfail"`
+	UpstreamRefused        uint64 `json:"upstream_refused"`
+	UpstreamOtherError     uint64 `json:"upstream_other_error"`
+	InvalidResponse        uint64 `json:"invalid_response"`
+	LearnFailed            uint64 `json:"learn_failed"`
+	ReplyFailed            uint64 `json:"reply_failed"`
+}
+
+type DNSFailure struct {
+	Time       time.Time `json:"time"`
+	Stage      string    `json:"stage"`
+	Reason     string    `json:"reason"`
+	Protocol   string    `json:"protocol"`
+	QType      string    `json:"qtype,omitempty"`
+	Upstream   string    `json:"upstream,omitempty"`
+	RCode      string    `json:"rcode,omitempty"`
+	DurationMS int64     `json:"duration_ms"`
+}
+
 type NetworkStatus struct {
+	DNS       *DNSStatus             `json:"dns,omitempty"`
 	Isolation NetworkIsolationStatus `json:"isolation"`
 	Egress    EgressStatus           `json:"egress"`
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	hostel "github.com/qiankunli/hostel/internal"
 	"github.com/qiankunli/hostel/internal/bed"
@@ -19,6 +20,8 @@ type bedAllocation struct {
 	mu         *semaphore.Weighted
 	attachment Attachment
 	policy     hostnetwork.PolicyLease
+	dns        *hostnetwork.DNSMonitor
+	dnsStarted time.Time
 	released   bool
 }
 
@@ -114,6 +117,7 @@ func (m *Manager) Prepare(ctx context.Context, b *bed.Bed) (err error) {
 		s.Egress.State = protocol.EgressEnforced
 		s.Egress.Effective = ToModel(Policy{DefaultAction: "allow"})
 	})
+	m.observeDNS(b, a)
 	if b.Spec().NetworkPolicy != nil {
 		_, err = m.updatePolicy(ctx, b, a, PolicyMutation{Replace: &desired})
 	}
@@ -178,6 +182,7 @@ func (m *Manager) Release(ctx context.Context, b *bed.Bed) error {
 			return err
 		}
 	}
+	a.logDNSSummary(b)
 	a.released = true
 	m.hookMu.Lock()
 	delete(m.allocations, b)

@@ -84,6 +84,9 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 		if n.Isolation.Level != expectedLevel || n.Egress.Backend != expectedBackend || n.Egress.State != protocol.EgressEnforced || n.Egress.Effective == nil || n.Egress.Effective.DefaultAction != action || n.Egress.Requested == nil || n.Egress.Requested.DefaultAction != action || n.Egress.Diagnostic != nil {
 			t.Fatalf("network status: %+v", n)
 		}
+		if n.DNS == nil || n.DNS.Listen == "" || len(n.DNS.Upstreams) == 0 || (shared && n.DNS.Mode != "uid_redirect") || (!shared && n.DNS.Mode != "gateway") {
+			t.Fatalf("missing DNS allocation: %+v", n.DNS)
+		}
 		if shared && (n.Isolation.Room != protocol.Dorm || n.Isolation.Diagnostic == nil || n.Isolation.Diagnostic.Stage != "forwarding") {
 			t.Fatalf("UID enforcement hid isolation gap: %+v", n)
 		}
@@ -111,7 +114,18 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 			}
 		}
 	}
-	var err error
+	// The same denial must be visible through the public Bed API on both backends.
+	assertNetworkProbe(t, c, "policy-a", "", "blocked.test.", "dns-denied")
+	var denied protocol.BedDetail
+	detailResponse, err := c.json(t.Context(), http.MethodGet, "/v1/beds/policy-a", "", nil, &denied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must2xx(t, "DNS observation", detailResponse)
+	dns := denied.Status.Subsystems.Network.DNS
+	if dns == nil || dns.Stats.PolicyDenied == 0 || dns.Stats.Replied == 0 || dns.LastFailure == nil || dns.LastFailure.Reason != "domain_denied" || dns.LastFailure.RCode != "REFUSED" {
+		t.Fatalf("expected DNS policy refusal: %+v", dns)
+	}
 	ip := netip.MustParseAddr("127.0.0.1")
 	var response httpResult
 	if !shared {
@@ -216,6 +230,15 @@ func policyRequest(t *testing.T, c *apiClient, method, path string, body any, wa
 
 func assertPolicyConnection(t *testing.T, c *apiClient, bed, session, address string, allowed bool) {
 	t.Helper()
+	mode := "blocked"
+	if allowed {
+		mode = "allowed"
+	}
+	assertNetworkProbe(t, c, bed, session, address, mode)
+}
+
+func assertNetworkProbe(t *testing.T, c *apiClient, bed, session, address, mode string) {
+	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -223,10 +246,6 @@ func assertPolicyConnection(t *testing.T, c *apiClient, bed, session, address st
 	binary, err = filepath.Abs(binary)
 	if err != nil {
 		t.Fatal(err)
-	}
-	mode := "blocked"
-	if allowed {
-		mode = "allowed"
 	}
 	command := "E2E_NETWORK_PROBE=" + mode + " E2E_NETWORK_ADDRESS=" + shellx.Quote(address) + " " + shellx.Quote(binary) + " -test.run=^TestNetworkTrafficProbe$"
 	request := map[string]any{"command": command, "timeout": 8000}
@@ -251,6 +270,13 @@ func TestNetworkTrafficProbe(t *testing.T) {
 	mode := os.Getenv("E2E_NETWORK_PROBE")
 	if mode == "" {
 		t.Skip("Bed subprocess helper")
+	}
+	if mode == "dns-denied" {
+		if _, err := net.DefaultResolver.LookupIP(t.Context(), "ip4", os.Getenv("E2E_NETWORK_ADDRESS")); err == nil {
+			t.Fatal("denied name resolved")
+		}
+		fmt.Println("network-" + mode)
+		return
 	}
 	connection, err := net.DialTimeout("tcp4", os.Getenv("E2E_NETWORK_ADDRESS"), time.Second)
 	if mode == "blocked" {

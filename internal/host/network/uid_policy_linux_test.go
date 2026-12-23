@@ -115,6 +115,10 @@ func TestUIDPolicyTraffic(t *testing.T) {
 		uidProbe(t, 200002, transport, query, "allow")
 		uidProbe(t, 200001, transport, query, "refuse")
 	}
+	denied, allowed := a.(DNSProvider).DNSMonitor().Snapshot(), b.(DNSProvider).DNSMonitor().Snapshot()
+	if denied.Mode != "uid_redirect" || denied.Stats.PolicyDenied != 2 || denied.Stats.Forwarded != 0 || allowed.Stats.Forwarded != 2 || allowed.Stats.PolicyDenied != 0 {
+		t.Fatalf("UID DNS accounting: denied=%+v allowed=%+v", denied, allowed)
+	}
 	change(a, Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "allowed.test"}}})
 	uidProbe(t, 200001, "dns-udp", query, "allow")
 	uidProbe(t, 200001, "tcp4", listener.Addr().String(), "allow")

@@ -285,6 +285,7 @@ func (e *linuxEndpoint) create(ctx context.Context) error {
 	e.dns.owner = "network/" + e.name + "/dns"
 	e.policy = &policyControl{current: Policy{DefaultAction: "allow"}, apply: e.applyPolicy, learn: e.learnDNS}
 	e.dns.policy = e.policy
+	e.dns.monitor.status.Mode = "gateway"
 	if err := os.WriteFile(filepath.Join(dir, "resolv.conf"), []byte("nameserver "+e.gateway.String()+"\n"+b.resolverOptions), 0644); err != nil {
 		return err
 	}
@@ -355,6 +356,8 @@ func (e *linuxEndpoint) ResolverPath() string {
 }
 
 func (e *linuxEndpoint) Address() string { return e.address.String() }
+
+func (e *linuxEndpoint) DNSMonitor() *DNSMonitor { return &e.dns.monitor }
 
 func (e *linuxEndpoint) Close(ctx context.Context) error {
 	e.mu.Lock()

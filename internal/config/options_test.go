@@ -122,3 +122,18 @@ func TestNetworkMTUFallbackConfig(t *testing.T) {
 		t.Fatal("explicit zero MTU was silently defaulted")
 	}
 }
+
+func TestDNSNameLoggingPrecedence(t *testing.T) {
+	t.Setenv("HOSTEL_LOG_DNS_NAMES", "")
+	if mustLoad(t, nil).Bed.Network.LogDNSNames {
+		t.Fatal("DNS names exposed by default")
+	}
+	t.Setenv("HOSTEL_LOG_DNS_NAMES", "true")
+	if !mustLoad(t, nil).Bed.Network.LogDNSNames || mustLoad(t, []string{"--log-dns-names=false"}).Bed.Network.LogDNSNames {
+		t.Fatal("CLI must override the environment")
+	}
+	c, err := Load([]string{"--log-dns-names"}, Options{Bed: BedOptions{Network: network.Options{LogDNSNames: ptr(false)}}})
+	if err != nil || c.Bed.Network.LogDNSNames {
+		t.Fatalf("explicit opt-out lost: %v", err)
+	}
+}

@@ -1,0 +1,60 @@
+package network
+
+import (
+	"bytes"
+	"context"
+	"log"
+	"strings"
+	"testing"
+
+	"github.com/qiankunli/hostel/internal/bed"
+	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/protocol"
+)
+
+type observedAttachment struct {
+	orderedPolicies
+	monitor hostnetwork.DNSMonitor
+}
+
+func (p *observedAttachment) Acquire(context.Context, string) (Attachment, error) { return p, nil }
+func (p *observedAttachment) DNSMonitor() *hostnetwork.DNSMonitor                 { return &p.monitor }
+
+func TestDNSLifecycle(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	m := WithProvider(&observedAttachment{}, bed.NewOwners().Network)
+	b := bed.New("demo", "bed-1", bed.Spec{})
+	if err := m.Prepare(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	if s := m.DNSStatus(b); s == nil || s.Stats.Received != 0 {
+		t.Fatalf("before traffic: %+v", s)
+	}
+	for range 2 {
+		if err := m.Release(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m.DNSStatus(b) != nil || !strings.Contains(logs.String(), "network.dns.ready bed=demo id=bed-1") || strings.Count(logs.String(), "network.dns.summary bed=demo id=bed-1") != 1 || !strings.Contains(logs.String(), `"received":0`) {
+		t.Fatalf("release: %s", logs.String())
+	}
+}
+
+func TestDNSNamesOptIn(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	f := protocol.DNSFailure{Stage: "upstream", Reason: "nxdomain", RCode: "NXDOMAIN"}
+	logDNSFailure("demo", "bed-1", "uid_nft", f, "private.test.", false)
+	if strings.Contains(logs.String(), "private.test.") || !strings.Contains(logs.String(), "INFO network.dns.query") {
+		t.Fatal(logs.String())
+	}
+	logDNSFailure("demo", "bed-1", "uid_nft", f, "private.test.", true)
+	if !strings.Contains(logs.String(), `qname="private.test."`) {
+		t.Fatal(logs.String())
+	}
+}

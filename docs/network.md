@@ -370,6 +370,30 @@ Network 在进程启动前取得身份并安装规则，Bed Manager 在停止进
 规则所有权使用 allocation 唯一表名，旧句柄的重复释放不影响同 UID 的新 allocation。
 验证入口见 [UID 策略 E2E](../tests/e2e/README.md#共享-netns-的-uid-出站策略)。
 
+### Bed DNS 观测
+
+`GET /v1/beds/{name}` 的 `status.subsystems.network.dns` 提供当前 allocation 的内存快照。
+`uid_redirect` 代表共享网络的 UID 重定向，`gateway` 代表私有网络的网关。
+`listen` 是转发器实际监听地址，`upstreams` 是转发目的地址列表。
+没有托管转发器或尚未完成绑定时省略 `dns`。读取详情不会发起查询，也不会更新策略。
+
+| 计数 | 口径 |
+|---|---|
+| `received` | 收到 UDP 数据报或完整 TCP 查询帧，含后续校验失败的查询 |
+| `forwarded` | 进入上游查询的请求数，多个上游共用 `timeout_ms`，每个请求仅计一次 |
+| `replied` | 本地写回成功，含负响应。客户端是否收到并使用响应需要另行验证 |
+| `overload_dropped` | 超过 `concurrency_limit` 的 UDP 包或 TCP 连接。TCP 在读帧前拒绝，不计入 received |
+| `invalid_query`、`invalid_response` | 请求读帧或校验失败、响应解析或匹配失败 |
+| `policy_denied` | 本地策略产生 REFUSED，包括策略更新期间作废的查询 |
+| `upstream_timeout`、`upstream_transport_error` | 上游查询最终超时或其他通信错误 |
+| `upstream_nxdomain`、`upstream_servfail`、`upstream_refused`、`upstream_other_error` | 返回给调用方的上游负响应类别 |
+| `learn_failed`、`reply_failed` | 放行地址集超限或安装失败、写回客户端失败 |
+
+各计数可重叠。例如本地拒绝后写回失败会同时增加 `policy_denied` 和 `reply_failed`。
+`last_failure` 保留最近一次异常的时间、阶段、原因、传输协议和耗时，以及适用的查询类型、上游和响应码。
+`received=0` 仅能说明转发器未收到完整查询，需结合系统 resolver、缓存和重定向规则排查。
+历史记录见[DNS 日志](observability.md#dns-日志)。
+
 ### Allocation 归属与崩溃恢复
 
 Bed Manager 将 Network 的运行记录目录绑定到 `<beds-root>/.network`。Network
