@@ -7,6 +7,10 @@ multiple lightweight workspaces, called **Beds**, on a machine or inside a conta
 It reuses the existing system and toolchain to provide files, commands, shell sessions
 and supervised processes, with built-in data synchronization and shared facilities.
 
+On a shared Linux machine, users can run the same Python interpreter under their own
+UIDs and keep their files in their own home directories. Hostel applies this multi-user
+model to AI agents, so Beds can share a toolchain while keeping their work files separate.
+
 ## What makes it stripped-down?
 
 - **Allocate resources per agent workspace.** An agent can return to the same Bed on its next tool call
