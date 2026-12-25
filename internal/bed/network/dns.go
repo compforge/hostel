@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/qiankunli/hostel/internal/bed"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/dns"
 	"github.com/qiankunli/hostel/protocol"
 )
 
@@ -16,7 +16,7 @@ func (m *Manager) BedStatus(b *bed.Bed, snapshot bed.NetworkStatus) protocol.Net
 	status := protocol.NetworkStatus{Isolation: snapshot.Isolation, Egress: snapshot.Egress.EgressSummary}
 	m.hookMu.Lock()
 	a := m.allocations[b]
-	var monitor *hostnetwork.DNSMonitor
+	var monitor *dns.Monitor
 	if a != nil {
 		monitor = a.dns
 	}
@@ -47,17 +47,17 @@ func (m *Manager) BedStatus(b *bed.Bed, snapshot bed.NetworkStatus) protocol.Net
 func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
 	state := b.Status()
 	name, id, backend := b.Name, b.ID.String(), state.Network.Egress.Backend
-	var monitor *hostnetwork.DNSMonitor
-	if p, ok := a.attachment.(hostnetwork.DNSProvider); ok {
+	var monitor *dns.Monitor
+	if p, ok := a.attachment.(dns.Provider); ok {
 		monitor = p.DNSMonitor()
-	} else if p, ok := a.policy.(hostnetwork.DNSProvider); ok {
+	} else if p, ok := a.policy.(dns.Provider); ok {
 		monitor = p.DNSMonitor()
 	}
 	if monitor == nil {
 		log.Printf("network.dns.unmanaged bed=%s id=%s isolation=%s backend=%s reason=no_forwarder", name, id, state.Network.Isolation.Level, backend)
 		return
 	}
-	monitor.SetFailureLogger(func(f hostnetwork.DNSFailure, qname string) {
+	monitor.SetFailureLogger(func(f dns.Failure, qname string) {
 		logDNSFailure(name, id, backend, f, qname)
 	})
 	m.hookMu.Lock()
@@ -68,7 +68,7 @@ func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
 	log.Printf("network.dns.ready bed=%s id=%s isolation=%s backend=%s uid=%d mode=%s listen=%s upstreams=%v protocols=udp,tcp concurrency_limit=%d timeout_ms=%d", name, id, state.Network.Isolation.Level, backend, state.Privilege.UID, monitor.Snapshot().Mode, s.Listen, s.Upstreams, s.ConcurrencyLimit, s.TimeoutMS)
 }
 
-func logDNSFailure(name, id, backend string, f hostnetwork.DNSFailure, qname string) {
+func logDNSFailure(name, id, backend string, f dns.Failure, qname string) {
 	level := "WARN"
 	if f.Reason == "nxdomain" {
 		level = "INFO"

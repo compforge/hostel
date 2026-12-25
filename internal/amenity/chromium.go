@@ -19,7 +19,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
 	"io"
 	"log"
 	"net"
@@ -36,12 +35,13 @@ import (
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 	"github.com/qiankunli/go-stdx/randx"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"golang.org/x/sync/semaphore"
 )
 
 // ChromiumConfig selects launch-or-attach (docs/amenity.md#二主流程).
 type ChromiumConfig struct {
-	Ports *hostnetwork.PortManager
+	Ports *ports.Manager
 	// ExecPath launches a hostel-owned Chromium ("" = probe common locations).
 	ExecPath string
 	// CDPURL attaches to an existing instance (sidecar/supervisor deployments
@@ -63,7 +63,7 @@ type ChromiumConfig struct {
 // chromium is the first amenity: one shared browser, one isolated
 // BrowserContext per bed.
 type chromium struct {
-	portAllocation *hostnetwork.PortAllocation
+	portAllocation *ports.Allocation
 	listenPort     int
 	cfg            ChromiumConfig
 	attach         bool

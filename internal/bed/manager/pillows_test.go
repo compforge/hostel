@@ -23,7 +23,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/filesystem/isolation"
 	"github.com/qiankunli/hostel/internal/bed/pillow"
 	hostfacts "github.com/qiankunli/hostel/internal/host/facts"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
 // The helper is an ordinary foreground HTTP pillow: no Hostel registration
@@ -87,11 +87,11 @@ func TestPillowHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func testPillowManager(t *testing.T) (*Manager, []model.PillowSpec, *hostnetwork.PortManager) {
+func testPillowManager(t *testing.T) (*Manager, []model.PillowSpec, *ports.Manager) {
 	t.Helper()
-	ports, _ := hostnetwork.NewPortManager(25000, 25100)
+	allocator, _ := ports.NewManager(25000, 25100)
 	m := newTestManager(t)
-	WithPillows(ports)(m)
+	WithPillows(allocator)(m)
 	credential := filepath.Join(t.TempDir(), "pillow-value")
 	if err := os.WriteFile(credential, []byte("from-file\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func testPillowManager(t *testing.T) (*Manager, []model.PillowSpec, *hostnetwork
 		if err := m.Close(ctx); err != nil {
 			t.Error(err)
 		}
-		ports.Close()
+		allocator.Close()
 	})
 	pillowSpec := model.PillowSpec{
 		Command:        []string{os.Args[0], "-test.run=^TestPillowHelperProcess$", "--", "${LISTEN_ADDR}"},
@@ -120,7 +120,7 @@ func testPillowManager(t *testing.T) (*Manager, []model.PillowSpec, *hostnetwork
 	tools.Ports = []model.PillowPort{{Name: "tools", Dynamic: true, Publish: true}}
 	main.ReadinessProbe = &model.Probe{HTTPGet: &model.HTTPGetAction{Path: "/ready", Port: "main"}, PeriodSeconds: 1, FailureThreshold: 1}
 	tools.ReadinessProbe = &model.Probe{HTTPGet: &model.HTTPGetAction{Path: "/ready", Port: "tools"}, PeriodSeconds: 1, FailureThreshold: 1}
-	return m, []model.PillowSpec{main, tools}, ports
+	return m, []model.PillowSpec{main, tools}, allocator
 }
 
 func waitPillow(t *testing.T, m *Manager, b *Resident, name string, predicate func(pillow.Status) bool) pillow.Status {
@@ -139,7 +139,7 @@ func waitPillow(t *testing.T, m *Manager, b *Resident, name string, predicate fu
 }
 
 func TestPillowMainProcessesAreOptionalPerBed(t *testing.T) {
-	m, specs, ports := testPillowManager(t)
+	m, specs, allocator := testPillowManager(t)
 	if _, err := m.InitializeBed(t.Context(), "with-pillows", testPillowOptions(specs)); err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +176,8 @@ func TestPillowMainProcessesAreOptionalPerBed(t *testing.T) {
 	if len(m.pillows.Status(plain.Bed)) != 1 || m.pillows.Status(plain.Bed)[0].Phase != "prepared" || plain.Bed.Status().Executor.ID != "" {
 		t.Fatal("plain Bed eagerly created a pillow/executor")
 	}
-	if len(ports.Status()) != 2 {
-		t.Fatalf("allocations: %+v", ports.Status())
+	if len(allocator.Status()) != 2 {
+		t.Fatalf("allocations: %+v", allocator.Status())
 	}
 	encoded, _ := json.Marshal(m.pillows.Status(b.Bed))
 	identity, _ := os.ReadFile(m.identityPath(b.Name))
@@ -191,8 +191,8 @@ func TestPillowMainProcessesAreOptionalPerBed(t *testing.T) {
 	if err != nil || string(data) != "graceful" {
 		t.Fatalf("TERM not honored: %q %v", data, err)
 	}
-	if len(ports.Status()) != 0 {
-		t.Fatalf("ports retained after stopping: %+v", ports.Status())
+	if len(allocator.Status()) != 0 {
+		t.Fatalf("ports retained after stopping: %+v", allocator.Status())
 	}
 }
 
@@ -310,7 +310,7 @@ func TestBedPillowHoldCanBeReleasedEarly(t *testing.T) {
 }
 
 func TestBedPillowLocalRecoveryUsesPersistedDeclaration(t *testing.T) {
-	m, specs, ports := testPillowManager(t)
+	m, specs, allocator := testPillowManager(t)
 	_, err := m.InitializeBed(t.Context(), "recover", testPillowOptions(specs[:1]))
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func TestBedPillowLocalRecoveryUsesPersistedDeclaration(t *testing.T) {
 	// The complete desired state lives with the local Bed identity. Recovery no
 	// longer depends on a deployment-owned template catalog.
 	host := hostfacts.Collect()
-	next, err := NewManager(host, m.root, "/bin/sh", isolation.New(host, "shared", m.root), nil, 0, nil, WithPillows(ports))
+	next, err := NewManager(host, m.root, "/bin/sh", isolation.New(host, "shared", m.root), nil, 0, nil, WithPillows(allocator))
 	if err != nil {
 		t.Fatal(err)
 	}

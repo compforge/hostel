@@ -5,14 +5,15 @@ import (
 	"errors"
 	"os/exec"
 	"reflect"
-
-	"github.com/qiankunli/hostel/protocol"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/qiankunli/hostel/internal/bed"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/uid"
+	"github.com/qiankunli/hostel/protocol"
 )
 
 type orderedPolicies struct {
@@ -128,7 +129,7 @@ type fakeUIDPolicies struct {
 	acquireErr error
 }
 
-func (p *fakeUIDPolicies) Acquire(_ context.Context, _ string, uid uint32) (hostnetwork.PolicyLease, error) {
+func (p *fakeUIDPolicies) Acquire(_ context.Context, _ string, uid uint32) (uid.Lease, error) {
 	p.uid = uid
 	return p.lease, p.acquireErr
 }
@@ -147,7 +148,7 @@ func (p *fakePolicyLease) Update(_ context.Context, change PolicyMutation) (Poli
 	if p.updateErr != nil {
 		return Policy{}, p.updateErr
 	}
-	next, err := hostnetwork.ApplyMutation(p.current, change)
+	next, err := egress.ApplyMutation(p.current, change)
 	if err != nil {
 		return Policy{}, err
 	}
@@ -234,7 +235,7 @@ func TestEgressCommitEvidenceAndReadOnlySnapshot(t *testing.T) {
 		t.Fatal("GET mutated backend or snapshot")
 	}
 	deny := PolicyMutation{Replace: &Policy{DefaultAction: "deny"}}
-	lease.updateErr = &hostnetwork.PolicyUnchangedError{Err: errors.New("transaction rejected")}
+	lease.updateErr = &egress.PolicyUnchangedError{Err: errors.New("transaction rejected")}
 	result, err := m.UpdatePolicy(t.Context(), b, deny)
 	if err == nil || result.State != protocol.EgressEnforced || result.Effective.DefaultAction != "allow" || result.Requested.DefaultAction != "deny" || result.Diagnostic.Code != "policy_update_failed" {
 		t.Fatalf("rejected update: %+v %v", result, err)

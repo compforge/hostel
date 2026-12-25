@@ -142,7 +142,14 @@ internal/
 │   └── resource/      cgroup accounting、carrier admission 与采样循环；未施加 per-Bed limits
 ├── amenity/           daemon 直属独立设施；Manager 维护 Bed ID 到 Tenant ID 的绑定，设施隐藏资源实现
 ├── host/              通用宿主能力；不依赖 Bed/Amenity 模型，不预设使用方
-│   ├── network/       namespace、地址、DNS、出站规则与统一 TCP Port Manager
+│   ├── network/       Pool、Attachment、策略绑定与启动恢复调度
+│   │   ├── allocation/ 实例目录锁、分配记录校验与持久化
+│   │   ├── carrier/   宿主网络探测、MTU、resolver 配置与内核命令
+│   │   ├── netns/     独立网络命名空间、veth、路由、NAT 与回收
+│   │   ├── uid/       共享网络下按 socket UID 生效的策略租约与回收
+│   │   ├── ports/     端口分配、TCP 转发与监听归属检查
+│   │   ├── dns/       UDP/TCP 转发、报文校验与查询观测
+│   │   └── egress/    出站策略、DNS 动态授权与 nft 规则生成
 │   ├── process/       持有进程身份期间的服务进程组清理
 │   ├── filesystem/    mount、Landlock、pathshim/PRoot 进程视图与 ptrace 探测
 │   ├── cgroup/        组层次、放置句柄、用量与释放；无 Bed/Executor 组织策略
@@ -212,7 +219,7 @@ Start 完成准备，Run 自行管理周期、合并与退避，Close 取消并�
 | 资源 | 分配与持有责任 | 释放边界 |
 |---|---|---|
 | UID / 主 GID | Privilege 管理租约；Bed Manager 保存身份记录并协调 Forget | 运行资源、本地数据与身份记录清理完成后释放，见 [Bed 身份](docs/bed.md#身份与声明) |
-| TCP port | PortManager 分配；Network 或服务领域持有句柄，按网络作用域与监听地址判定冲突 | 监听器、进程、转发清理后结束占用，见 [端口归属](docs/network.md#发现归属与回收) |
+| TCP port | `ports.Manager` 分配；Network 或服务领域持有句柄，按网络作用域与监听地址判定冲突 | 监听器、进程、转发清理后结束占用，见 [端口归属](docs/network.md#发现归属与回收) |
 | netns、网络地址与规则 | Network 管理 allocation 与恢复记录 | 依赖进程、文件视图释放后回收，见 [网络恢复](docs/network.md#allocation-归属与崩溃恢复) |
 
 共同契约由各领域的类型化 allocator、句柄与状态兑现。Resource Subsystem 专门负责 CPU/内存、

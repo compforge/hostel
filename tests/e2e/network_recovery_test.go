@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/qiankunli/hostel/internal/bed/network"
@@ -83,10 +85,28 @@ func TestPrivateNetworkCrashRecovery(t *testing.T) {
 		must2xx(t, "observe Bed netns", response)
 		assertCommandExit(t, result, 0)
 		namespace := strings.TrimSpace(result.Stdout)
-		if namespace == "" {
-			t.Fatal("missing namespace identity")
+		// Linux can reuse a namespace inode after teardown. Match the live
+		// Bed to its named mount while both are present, then compare names.
+		mounts, err := os.ReadDir("/run/netns")
+		if err != nil {
+			t.Fatal(err)
 		}
-		return detail, namespace, net.JoinHostPort(n.Isolation.Gateway, fmt.Sprint(listener.Addr().(*net.TCPAddr).Port))
+		var mounted string
+		for _, mount := range mounts {
+			info, err := mount.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprintf("net:[%d]", info.Sys().(*syscall.Stat_t).Ino) == namespace {
+				mounted = mount.Name()
+				break
+			}
+		}
+		if mounted == "" {
+			t.Fatalf("no named network namespace for Bed %s (%q)", detail.ID, namespace)
+		}
+		t.Logf("Bed %s uses %s at /run/netns/%s", detail.ID, namespace, mounted)
+		return detail, mounted, net.JoinHostPort(n.Isolation.Gateway, fmt.Sprint(listener.Addr().(*net.TCPAddr).Port))
 	}
 	if !t.Run("before-crash", func(t *testing.T) {
 		target := startTarget(t, targetOptions{executor: "supervisor", config: &options, bedsRoot: root})
@@ -108,6 +128,9 @@ func TestPrivateNetworkCrashRecovery(t *testing.T) {
 		policyRequest(t, c, "POST", "/v1/beds", declaration, http.StatusAccepted)
 		c.waitBed(t, name, func(b bedView) bool { return b.Status.Readiness.Ready }, "private Bed resumed")
 		after, namespace, address := observe(t, c)
+		if _, err := os.Stat(filepath.Join("/run/netns", oldNamespace)); !os.IsNotExist(err) {
+			t.Fatalf("old namespace %s was not reclaimed: %v", oldNamespace, err)
+		}
 		if after.ID != before.ID || after.Status.Subsystems.Privilege.UID != before.Status.Subsystems.Privilege.UID || namespace == oldNamespace {
 			t.Fatalf("invalid recovery: old ID=%s UID=%d netns=%s; new ID=%s UID=%d netns=%s", before.ID, before.Status.Subsystems.Privilege.UID, oldNamespace, after.ID, after.Status.Subsystems.Privilege.UID, namespace)
 		}

@@ -7,7 +7,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed/filesystem/isolation"
 	"github.com/qiankunli/hostel/internal/bed/manager"
 	"github.com/qiankunli/hostel/internal/host/facts"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
 func TestStatusObserverUsesInjectedHostSnapshot(t *testing.T) {
@@ -15,12 +15,12 @@ func TestStatusObserverUsesInjectedHostSnapshot(t *testing.T) {
 	host.System.Runtime.KernelRelease = "injected-host"
 	facilities := amenity.NewManager(host)
 	root := t.TempDir()
-	ports, err := hostnetwork.NewPortManager(24000, 24100)
+	allocator, err := ports.NewManager(24000, 24100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ports.Close()
-	beds, err := manager.NewManager(host, root, "/bin/sh", isolation.New(host, "shared", root), facilities, 0, nil, manager.WithPillows(ports))
+	defer allocator.Close()
+	beds, err := manager.NewManager(host, root, "/bin/sh", isolation.New(host, "shared", root), facilities, 0, nil, manager.WithPillows(allocator))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestStatusObserverUsesInjectedHostSnapshot(t *testing.T) {
 	if got := beds.HostFacts().System.Runtime.KernelRelease; got != "injected-host" {
 		t.Fatal(got)
 	}
-	allocation, err := ports.Reserve("test/pillow", "test-scope", "127.0.0.1:24000")
+	allocation, err := allocator.Reserve("test/pillow", "test-scope", "127.0.0.1:24000")
 	if err != nil {
 		t.Fatal(err)
 	}

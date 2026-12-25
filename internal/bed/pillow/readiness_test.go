@@ -12,30 +12,30 @@ import (
 
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/executor"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
-func httpTestManager(t *testing.T) (*Manager, *hostnetwork.PortManager) {
+func httpTestManager(t *testing.T) (*Manager, *ports.Manager) {
 	t.Helper()
-	ports, err := hostnetwork.NewPortManager(25301, 25400)
+	allocator, err := ports.NewManager(25301, 25400)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newTestManager(ports, nil)
+	m := newTestManager(allocator, nil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := m.Close(ctx); err != nil {
 			t.Error(err)
 		}
-		if len(ports.Status()) != 0 {
-			t.Errorf("leaked allocations: %+v", ports.Status())
+		if len(allocator.Status()) != 0 {
+			t.Errorf("leaked allocations: %+v", allocator.Status())
 		}
-		if err := ports.Close(); err != nil {
+		if err := allocator.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return m, ports
+	return m, allocator
 }
 
 func httpTestBed(name string) *bed.Bed {
@@ -62,18 +62,18 @@ func httpTestRuntime(handler http.Handler) *fakeRuntime {
 	}}
 }
 
-func unavailableInspection(context.Context, int, string) (hostnetwork.ListenerInspection, error) {
-	return hostnetwork.ListenerInspection{State: hostnetwork.ListenerUnavailable, Method: "proc", Reason: "permission_denied"}, nil
+func unavailableInspection(context.Context, int, string) (ports.ListenerInspection, error) {
+	return ports.ListenerInspection{State: ports.ListenerUnavailable, Method: "proc", Reason: "permission_denied"}, nil
 }
 
 func TestSharedHTTPPillowDegradesAfterReadyAndRestarts(t *testing.T) {
-	m, ports := httpTestManager(t)
+	m, allocator := httpTestManager(t)
 	var degraded atomic.Bool
-	m.inspectListener = func(ctx context.Context, pid int, addr string) (hostnetwork.ListenerInspection, error) {
+	m.inspectListener = func(ctx context.Context, pid int, addr string) (ports.ListenerInspection, error) {
 		if degraded.Load() {
 			return unavailableInspection(ctx, pid, addr)
 		}
-		return hostnetwork.ListenerInspection{State: hostnetwork.ListenerOwned, Method: "proc"}, nil
+		return ports.ListenerInspection{State: ports.ListenerOwned, Method: "proc"}, nil
 	}
 	runtime := httpTestRuntime(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 	b := httpTestBed("shared")
@@ -87,7 +87,7 @@ func TestSharedHTTPPillowDegradesAfterReadyAndRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	degraded.Store(true)
-	waitHTTPStatus(t, m, b, func(s Status) bool { return s.Listener != nil && s.Listener.State == hostnetwork.ListenerUnavailable })
+	waitHTTPStatus(t, m, b, func(s Status) bool { return s.Listener != nil && s.Listener.State == ports.ListenerUnavailable })
 	status := m.Status(b)[0]
 	if status.Phase != "running" || !status.Ready || status.ExecutionID != first.Ports[0].ExecutionID || status.Restarts != 0 {
 		t.Fatalf("inspection failure killed pillow: %+v", status)
@@ -110,8 +110,8 @@ func TestSharedHTTPPillowDegradesAfterReadyAndRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ports.Status()) != 1 {
-		t.Fatalf("restart leaked ports: %+v", ports.Status())
+	if len(allocator.Status()) != 1 {
+		t.Fatalf("restart leaked ports: %+v", allocator.Status())
 	}
 }
 
@@ -157,9 +157,9 @@ func TestSharedHTTPPillowsHaveDistinctEndpoints(t *testing.T) {
 func TestForeignListenerRetriesButUnavailableDoesNot(t *testing.T) {
 	m, _ := httpTestManager(t)
 	var calls atomic.Int32
-	m.inspectListener = func(ctx context.Context, pid int, addr string) (hostnetwork.ListenerInspection, error) {
+	m.inspectListener = func(ctx context.Context, pid int, addr string) (ports.ListenerInspection, error) {
 		if calls.Add(1) <= 2 {
-			return hostnetwork.ListenerInspection{State: hostnetwork.ListenerForeign, Method: "proc"}, nil
+			return ports.ListenerInspection{State: ports.ListenerForeign, Method: "proc"}, nil
 		}
 		return unavailableInspection(ctx, pid, addr)
 	}
@@ -183,7 +183,7 @@ func TestForeignListenerRetriesButUnavailableDoesNot(t *testing.T) {
 }
 
 func TestUnavailableInspectionStillRequiresHTTPReadiness(t *testing.T) {
-	m, ports := httpTestManager(t)
+	m, allocator := httpTestManager(t)
 	m.inspectListener = unavailableInspection
 	runtime := httpTestRuntime(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
 	b := httpTestBed("unhealthy")
@@ -193,7 +193,7 @@ func TestUnavailableInspectionStillRequiresHTTPReadiness(t *testing.T) {
 		t.Fatal("unhealthy pillow ready")
 	}
 	status := m.Status(b)[0]
-	if status.Phase != "running" || status.Ready || status.Reason != "ReadinessHTTPStatus503" || len(ports.Status()) != 1 {
+	if status.Phase != "running" || status.Ready || status.Reason != "ReadinessHTTPStatus503" || len(allocator.Status()) != 1 {
 		t.Fatalf("readiness failure terminated or published the process: %+v", status)
 	}
 	if _, err := m.Access(b, "web"); err == nil {
@@ -202,7 +202,7 @@ func TestUnavailableInspectionStillRequiresHTTPReadiness(t *testing.T) {
 	if err := m.Stop(t.Context(), b); err != nil {
 		t.Fatal(err)
 	}
-	if len(ports.Status()) != 0 {
+	if len(allocator.Status()) != 0 {
 		t.Fatal("stop leaked allocation")
 	}
 }
@@ -210,9 +210,9 @@ func TestUnavailableInspectionStillRequiresHTTPReadiness(t *testing.T) {
 func TestListenerAbsentWaitsRatherThanConflicts(t *testing.T) {
 	m, _ := httpTestManager(t)
 	var calls atomic.Int32
-	m.inspectListener = func(ctx context.Context, pid int, addr string) (hostnetwork.ListenerInspection, error) {
+	m.inspectListener = func(ctx context.Context, pid int, addr string) (ports.ListenerInspection, error) {
 		if calls.Add(1) == 1 {
-			return hostnetwork.ListenerInspection{State: hostnetwork.ListenerAbsent, Method: "proc"}, nil
+			return ports.ListenerInspection{State: ports.ListenerAbsent, Method: "proc"}, nil
 		}
 		return unavailableInspection(ctx, pid, addr)
 	}

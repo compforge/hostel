@@ -8,6 +8,7 @@ import (
 	"github.com/qiankunli/hostel/internal/bed"
 	"github.com/qiankunli/hostel/internal/bed/tool"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/carrier"
 )
 
 type reportedNetwork struct {
@@ -19,7 +20,7 @@ func (p reportedNetwork) Status() hostnetwork.Status { return p.report }
 
 // +case:id=network_selection_cause,desc=`Network probing fails and Auto uses shared networking`,expect=`The subsystem preserves the original failure attribution`
 func TestSelectedNetworkPreservesFailure(t *testing.T) {
-	carrier := hostel.WrapError(hostel.ErrUnavailable, "IPv4 forwarding", hostel.CauseCarrier, errors.New("forwarding disabled"))
+	carrierErr := hostel.WrapError(hostel.ErrUnavailable, "IPv4 forwarding", hostel.CauseCarrier, errors.New("forwarding disabled"))
 	bed := hostel.WrapError(hostel.ErrPreparationFailed, "namespace entry", hostel.CauseBed, errors.New("entry failed"))
 	unknown := errors.New("composition failed")
 	for _, tc := range []struct {
@@ -28,12 +29,12 @@ func TestSelectedNetworkPreservesFailure(t *testing.T) {
 		want  error
 		cause hostel.ErrorCause
 	}{
-		{"carrier probe failure", hostnetwork.Status{Probe: hostnetwork.Probe{Err: carrier}}, carrier, hostel.CauseCarrier},
-		{"namespace entry failure", hostnetwork.Status{Probe: hostnetwork.Probe{Err: bed}}, bed, hostel.CauseBed},
-		{"unclassified probe failure", hostnetwork.Status{Probe: hostnetwork.Probe{Err: unknown}}, unknown, hostel.CauseUnknown},
+		{"carrier probe failure", hostnetwork.Status{Probe: carrier.Probe{Err: carrierErr}}, carrierErr, hostel.CauseCarrier},
+		{"namespace entry failure", hostnetwork.Status{Probe: carrier.Probe{Err: bed}}, bed, hostel.CauseBed},
+		{"unclassified probe failure", hostnetwork.Status{Probe: carrier.Probe{Err: unknown}}, unknown, hostel.CauseUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := &Manager{config: Config{NetNS: tool.Auto, MTU: hostnetwork.FallbackMTU}, provider: reportedNetwork{report: tc.probe}}
+			m := &Manager{config: Config{NetNS: tool.Auto, MTU: carrier.FallbackMTU}, provider: reportedNetwork{report: tc.probe}}
 			if err := m.Start(t.Context()); err != nil {
 				t.Fatalf("optional capability rejected startup: %v", err)
 			}
@@ -50,7 +51,7 @@ func TestSelectedNetworkPreservesFailure(t *testing.T) {
 
 func TestRequiredNetworkPreservesProbeError(t *testing.T) {
 	original := hostel.WrapError(hostel.ErrUnavailable, "IPv4 forwarding", hostel.CauseCarrier, errors.New("forwarding disabled"))
-	m := &Manager{config: Config{NetNS: tool.Required, MTU: hostnetwork.FallbackMTU}, provider: reportedNetwork{report: hostnetwork.Status{Probe: hostnetwork.Probe{Err: original}}}}
+	m := &Manager{config: Config{NetNS: tool.Required, MTU: carrier.FallbackMTU}, provider: reportedNetwork{report: hostnetwork.Status{Probe: carrier.Probe{Err: original}}}}
 	err := m.Start(t.Context())
 	if !errors.Is(err, original) || hostel.CauseOf(err) != hostel.CauseCarrier {
 		t.Fatalf("required capability lost error: %v", err)
@@ -58,7 +59,7 @@ func TestRequiredNetworkPreservesProbeError(t *testing.T) {
 }
 
 func TestPrivateNetworkReportsRealizedCapability(t *testing.T) {
-	m := &Manager{config: Config{MTU: hostnetwork.FallbackMTU}, provider: reportedNetwork{report: hostnetwork.Status{Available: true}}}
+	m := &Manager{config: Config{MTU: carrier.FallbackMTU}, provider: reportedNetwork{report: hostnetwork.Status{Available: true}}}
 	if got := m.Status(); got.isolationErr != nil || got.Isolation.Diagnostic != nil {
 		t.Fatalf("successful capability retained failure: %+v", got)
 	}
@@ -67,9 +68,9 @@ func TestPrivateNetworkReportsRealizedCapability(t *testing.T) {
 func TestIsolationAndEgressHaveIndependentDiagnostics(t *testing.T) {
 	owners := bed.NewOwners()
 	forwarding := hostel.WrapError(hostel.ErrUnavailable, "forwarding disabled", hostel.CauseCarrier, nil)
-	m := WithProvider(reportedNetwork{report: hostnetwork.Status{Reason: "forwarding disabled", Probe: hostnetwork.Probe{Stage: "forwarding", Err: forwarding}}}, owners.Network)
+	m := WithProvider(reportedNetwork{report: hostnetwork.Status{Reason: "forwarding disabled", Probe: carrier.Probe{Stage: "forwarding", Err: forwarding}}}, owners.Network)
 	m.dedicatedUIDs = true
-	m.uidProbe = hostnetwork.Probe{Stage: "uid_rules", Error: "nft permission denied", Cause: hostel.CauseCarrier}
+	m.uidProbe = carrier.Probe{Stage: "uid_rules", Error: "nft permission denied", Cause: hostel.CauseCarrier}
 	s := m.Status()
 	if s.Isolation.Level != "shared" || s.Isolation.Diagnostic.Stage != "forwarding" || s.Egress.Backend != "none" || s.Egress.Diagnostic.Stage != "uid_rules" || s.Egress.Diagnostic.Message != "nft permission denied" {
 		t.Fatalf("mixed diagnoses: %+v", s)

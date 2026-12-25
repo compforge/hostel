@@ -3,8 +3,10 @@ package manager
 import (
 	"context"
 	"errors"
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
 	"testing"
+
+	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/carrier"
 
 	hostel "github.com/qiankunli/hostel/internal"
 	"github.com/qiankunli/hostel/internal/bed"
@@ -94,7 +96,7 @@ type unavailableReportNetwork struct {
 }
 
 func (p unavailableReportNetwork) Status() hostnetwork.Status {
-	return hostnetwork.Status{Probe: hostnetwork.Probe{Err: p.err}, Reason: "IPv4 forwarding unavailable"}
+	return hostnetwork.Status{Probe: carrier.Probe{Err: p.err}, Reason: "IPv4 forwarding unavailable"}
 }
 func (unavailableReportNetwork) Acquire(context.Context, string) (network.Attachment, error) {
 	panic("shared network must not allocate a namespace")

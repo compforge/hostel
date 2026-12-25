@@ -10,6 +10,10 @@ import (
 	hostel "github.com/qiankunli/hostel/internal"
 	"github.com/qiankunli/hostel/internal/bed"
 	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
+	"github.com/qiankunli/hostel/internal/host/network/carrier"
+	"github.com/qiankunli/hostel/internal/host/network/dns"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/uid"
 	"github.com/qiankunli/hostel/protocol"
 	"golang.org/x/sync/semaphore"
 )
@@ -19,8 +23,8 @@ import (
 type bedAllocation struct {
 	mu         *semaphore.Weighted
 	attachment Attachment
-	policy     hostnetwork.PolicyLease
-	dns        *hostnetwork.DNSMonitor
+	policy     uid.Lease
+	dns        *dns.Monitor
 	dnsStarted time.Time
 	released   bool
 }
@@ -35,7 +39,7 @@ type Provider interface {
 // WithProvider supplies the namespace implementation; useful for capability
 // fallbacks and deterministic lifecycle tests without host mutation.
 func WithProvider(p Provider, status bed.StatusWriter[bed.NetworkStatus]) *Manager {
-	return &Manager{config: Config{MTU: hostnetwork.FallbackMTU}, provider: p, status: status}
+	return &Manager{config: Config{MTU: carrier.FallbackMTU}, provider: p, status: status}
 }
 func (m *Manager) SetStatusWriter(status bed.StatusWriter[bed.NetworkStatus]) { m.status = status }
 
@@ -244,7 +248,7 @@ func (m *Manager) updatePolicy(ctx context.Context, b *bed.Bed, a *bedAllocation
 	if previous.Requested != nil {
 		current = FromModel(*previous.Requested)
 	}
-	desired, err := hostnetwork.ApplyMutation(current, mutation)
+	desired, err := egress.ApplyMutation(current, mutation)
 	if err != nil {
 		return protocol.EgressStatus{}, err
 	}
@@ -267,7 +271,7 @@ func (m *Manager) updatePolicy(ctx context.Context, b *bed.Bed, a *bedAllocation
 			return
 		}
 		s.Egress.Diagnostic = operationDiagnostic("policy_update_failed", "update", err)
-		var unchanged *hostnetwork.PolicyUnchangedError
+		var unchanged *egress.PolicyUnchangedError
 		if !errors.As(err, &unchanged) || previous.State != protocol.EgressEnforced {
 			s.Egress.State, s.Egress.Effective = protocol.EgressUnknown, nil
 		}

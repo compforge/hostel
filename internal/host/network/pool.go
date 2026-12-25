@@ -1,4 +1,4 @@
-// Package network provides isolated process networks, DNS and egress enforcement.
+// Package network coordinates network allocations, policy binding and recovery.
 package network
 
 import (
@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os/exec"
 	"sync"
 	"time"
 
 	hostel "github.com/qiankunli/hostel/internal"
+	"github.com/qiankunli/hostel/internal/host/network/allocation"
+	"github.com/qiankunli/hostel/internal/host/network/carrier"
+	"github.com/qiankunli/hostel/internal/host/network/egress"
+	"github.com/qiankunli/hostel/internal/host/network/netns"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	hostprivilege "github.com/qiankunli/hostel/internal/host/privilege"
 )
 
@@ -20,28 +24,7 @@ type Status struct {
 	Cause     hostel.ErrorCause `json:"cause,omitempty"`
 	Backend   string            `json:"backend"`
 	Reason    string            `json:"reason,omitempty"`
-	Probe     Probe             `json:"probe"`
-}
-
-type Probe struct {
-	Err        error             `json:"-"`
-	Attempted  bool              `json:"attempted"`
-	Stage      string            `json:"stage"`
-	DurationMS int64             `json:"duration_ms"`
-	Error      string            `json:"error,omitempty"`
-	Cause      hostel.ErrorCause `json:"cause,omitempty"`
-}
-
-type endpoint interface {
-	Wrap(*exec.Cmd)
-	ResolverPath() string
-	Gateway() string
-	Close(context.Context) error
-}
-
-type backend interface {
-	Create(context.Context, string) (endpoint, error)
-	Close(context.Context) error
+	Probe     carrier.Probe     `json:"probe"`
 }
 
 type acquisition struct {
@@ -55,15 +38,15 @@ type acquisition struct {
 type Pool struct {
 	publicGID    int
 	mtu          int
-	store        *AllocationStore
-	ports        *PortManager
+	store        *allocation.Store
+	ports        *ports.Manager
 	needsProbe   bool
 	startErr     error
 	mu           sync.Mutex
 	allocationMu sync.Mutex
 	closeMu      sync.Mutex
 	report       Status
-	backend      backend
+	backend      netns.Backend
 	allocations  map[string]*attachment
 	pending      map[string]*acquisition
 	closed       bool
@@ -82,24 +65,7 @@ func New(publicGID int) *Pool {
 func (m *Pool) SetMTU(mtu int) { m.mtu = mtu }
 
 // SetPortManager is startup-only configuration supplied by the daemon.
-func (m *Pool) SetPortManager(ports *PortManager) { m.ports = ports }
-
-func probePoolWithStore(ctx context.Context, store *AllocationStore, mtu, publicGID int, ports ...*PortManager) *Pool {
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	b, probe := probeBackendWithStore(ctx, store, mtu, publicGID, ports...)
-	report := Status{Available: b != nil && probe.Error == "", Backend: "shared", Probe: probe}
-	report.Probe.DurationMS = time.Since(started).Milliseconds()
-	if report.Available {
-		report.Backend = "netns"
-	} else {
-		report.Reason = probe.Error
-		report.Cause = probe.Cause
-	}
-	log.Printf("network: private_available=%t backend=%s stage=%s mtu=%d cause=%s reason=%q", report.Available, report.Backend, probe.Stage, mtu, report.Cause, report.Reason)
-	return &Pool{report: report, backend: b, allocations: make(map[string]*attachment), pending: make(map[string]*acquisition)}
-}
+func (m *Pool) SetPortManager(allocator *ports.Manager) { m.ports = allocator }
 
 func (m *Pool) Status() Status {
 	if m == nil {
@@ -110,27 +76,9 @@ func (m *Pool) Status() Status {
 	return m.report
 }
 
-// Attachment identifies one allocation, not a lookup by a reusable key.
-// Enter wraps namespace entry; the caller owns final process credentials.
-type Attachment interface {
-	Enter(*exec.Cmd) error
-	// ResolverPath is the allocation-owned resolver file for a prepared root view.
-	ResolverPath() string
-	Gateway() string
-	Close(context.Context) error
-}
-
-type attachment struct {
-	mu       sync.Mutex
-	manager  *Pool
-	key      string
-	endpoint endpoint
-	active   bool
-}
-
 func (m *Pool) Acquire(ctx context.Context, key string) (Attachment, error) {
 	if m == nil || !m.Status().Available {
-		return nil, ErrUnavailable
+		return nil, egress.ErrUnavailable
 	}
 	for {
 		m.mu.Lock()
@@ -204,77 +152,6 @@ func (m *Pool) Acquire(ctx context.Context, key string) (Attachment, error) {
 	}
 }
 
-func (a *attachment) current() bool {
-	a.manager.mu.Lock()
-	defer a.manager.mu.Unlock()
-	return !a.manager.closed && a.manager.allocations[a.key] == a
-}
-
-func (a *attachment) Enter(cmd *exec.Cmd) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.active || !a.current() {
-		return fmt.Errorf("network: allocation %s allocation is not active", a.key)
-	}
-	a.endpoint.Wrap(cmd)
-	return nil
-}
-
-func (a *attachment) Gateway() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.active || !a.current() {
-		return ""
-	}
-	return a.endpoint.Gateway()
-}
-
-func (a *attachment) ResolverPath() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.active || !a.current() {
-		return ""
-	}
-	return a.endpoint.ResolverPath()
-}
-
-// Address is the namespace-side IP reachable from the carrier; it is not the
-// gateway (the carrier-side endpoint of the veth).
-func (a *attachment) Address() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.active || !a.current() {
-		return ""
-	}
-	if e, ok := a.endpoint.(interface{ Address() string }); ok {
-		return e.Address()
-	}
-	return ""
-}
-
-func (a *attachment) Close(ctx context.Context) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.manager.mu.Lock()
-	current := a.manager.allocations[a.key] == a
-	a.manager.mu.Unlock()
-	if !current {
-		a.active = false
-		return nil
-	}
-	a.active = false
-	if err := a.endpoint.Close(ctx); err != nil {
-		return fmt.Errorf("network: release allocation %s: %w", a.key, err)
-	}
-	a.manager.mu.Lock()
-	if a.manager.allocations[a.key] == a {
-		delete(a.manager.allocations, a.key)
-	}
-	a.manager.mu.Unlock()
-	log.Printf("network: detached key=%s", a.key)
-	return nil
-}
-
 func (m *Pool) Close(ctx context.Context) error {
 	if m == nil {
 		return nil
@@ -315,7 +192,7 @@ func (m *Pool) Close(ctx context.Context) error {
 	return err
 }
 
-func (m *Pool) SetAllocationStore(store *AllocationStore) { m.store = store }
+func (m *Pool) SetAllocationStore(store *allocation.Store) { m.store = store }
 
 func (m *Pool) Start(ctx context.Context) error {
 	if m == nil {
@@ -330,12 +207,12 @@ func (m *Pool) Start(ctx context.Context) error {
 		return m.startErr
 	}
 	if m.mtu == 0 {
-		m.mtu = DetectMTU(ctx, FallbackMTU).Value
+		m.mtu = carrier.DetectMTU(ctx, carrier.FallbackMTU).Value
 	}
-	p := probePoolWithStore(ctx, m.store, m.mtu, m.publicGID, m.ports)
-	m.backend, m.report, m.needsProbe = p.backend, p.report, false
-	if p.backend != nil && !p.report.Available {
-		m.startErr = fmt.Errorf("network probe cleanup remains pending: %w", p.report.Probe.Err)
+	m.backend, m.report = m.probe(ctx)
+	m.needsProbe = false
+	if m.backend != nil && !m.report.Available {
+		m.startErr = fmt.Errorf("network probe cleanup remains pending: %w", m.report.Probe.Err)
 	}
 	return m.startErr
 }

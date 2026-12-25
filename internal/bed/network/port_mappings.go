@@ -10,16 +10,15 @@ import (
 	"sync"
 
 	"github.com/qiankunli/hostel/internal/bed"
+	"github.com/qiankunli/hostel/internal/host/network/ports"
 	"github.com/qiankunli/hostel/protocol"
-
-	hostnetwork "github.com/qiankunli/hostel/internal/host/network"
 )
 
 // PortMappings owns runtime port resources for Bed consumers. Pillow readiness
 // stays with Pillow; this registry neither probes nor starts application code.
 type PortMappings struct {
 	mu    sync.Mutex
-	ports *hostnetwork.PortManager
+	ports *ports.Manager
 	beds  map[*bed.Bed]map[string]*PortMapping
 }
 
@@ -36,14 +35,14 @@ type PortMapping struct {
 	owner        *PortMappings
 	bed          *bed.Bed
 	spec         bed.PillowPort
-	allocation   *hostnetwork.PortAllocation
-	forward      *hostnetwork.TCPForwarder
+	allocation   *ports.Allocation
+	forward      *ports.TCPForwarder
 	probeAddress string
 	status       PortMappingStatus
 }
 
-func NewPortMappings(ports *hostnetwork.PortManager) *PortMappings {
-	return &PortMappings{ports: ports, beds: make(map[*bed.Bed]map[string]*PortMapping)}
+func NewPortMappings(allocator *ports.Manager) *PortMappings {
+	return &PortMappings{ports: allocator, beds: make(map[*bed.Bed]map[string]*PortMapping)}
 }
 func (m *PortMappings) Available() bool {
 	return m != nil && m.ports != nil
@@ -116,7 +115,7 @@ func (p *PortMapping) Publish() error {
 	if p.spec.Publish {
 		port := p.allocation.Port()
 		if p.status.Network == "private" {
-			forward, err := hostnetwork.NewTCPForwarder(p.owner.ports, p.bed.ID.String()+"/port/"+p.spec.Name+"/publish", p.probeAddress)
+			forward, err := ports.NewTCPForwarder(p.owner.ports, p.bed.ID.String()+"/port/"+p.spec.Name+"/publish", p.probeAddress)
 			if err != nil {
 				return err
 			}
