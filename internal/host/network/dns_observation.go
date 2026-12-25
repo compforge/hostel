@@ -2,12 +2,12 @@ package network
 
 import (
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/dnsutil"
 	"github.com/qiankunli/hostel/protocol"
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 const dnsTimeout = 2 * time.Second
@@ -74,7 +74,8 @@ func (m *DNSMonitor) setState(state protocol.DNSState) {
 type dnsQuery struct {
 	started time.Time
 	DNSFailure
-	name string
+	name    string
+	request *dns.Msg
 }
 
 func newDNSQuery(transport string) *dnsQuery {
@@ -85,32 +86,19 @@ func (q *dnsQuery) fail(stage, reason string) {
 	q.Stage, q.Reason = stage, reason
 }
 
-func (q *dnsQuery) refused(query dnsmessage.Message, reason string) ([]byte, error) {
-	q.fail("policy", reason)
-	q.RCode = "REFUSED"
-	return refusedDNS(query)
-}
-
-func (q *dnsQuery) question(question dnsmessage.Question) {
-	q.name = question.Name.String()
-	q.QType = strings.TrimPrefix(question.Type.String(), "Type")
-}
-
-func (q *dnsQuery) response(code dnsmessage.RCode) {
-	switch code {
-	case dnsmessage.RCodeSuccess:
+func (q *dnsQuery) response(code uint16) {
+	if code == dns.RcodeSuccess {
 		return
-	case dnsmessage.RCodeNameError:
-		q.RCode = "NXDOMAIN"
+	}
+	q.RCode = dnsutil.RcodeToString(code)
+	switch code {
+	case dns.RcodeNameError:
 		q.fail("upstream", "nxdomain")
-	case dnsmessage.RCodeServerFailure:
-		q.RCode = "SERVFAIL"
+	case dns.RcodeServerFailure:
 		q.fail("upstream", "servfail")
-	case dnsmessage.RCodeRefused:
-		q.RCode = "REFUSED"
+	case dns.RcodeRefused:
 		q.fail("upstream", "refused")
 	default:
-		q.RCode = code.String()
 		q.fail("upstream", "other_rcode")
 	}
 }

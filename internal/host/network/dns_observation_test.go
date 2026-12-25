@@ -121,9 +121,15 @@ func TestDNSForwarderFailureCounters(t *testing.T) {
 	defer cancel()
 	var logged DNSFailure
 	d.monitor.SetFailureLogger(func(f DNSFailure, _ string) { logged = f })
-	d.handle(ctx, newDNSQuery("udp"), query, func([]byte) error { t.Fatal("timeout wrote a reply"); return nil })
+	var reply []byte
+	d.handle(ctx, newDNSQuery("udp"), query, func(data []byte) error {
+		reply = data
+		return nil
+	})
+	checkDNSFailureReply(t, query, reply, dnsmessage.RCodeServerFailure)
 	s := d.monitor.Snapshot()
-	if s.Stats.UpstreamTimeout != 1 || s.Stats.Forwarded != 1 || logged.Reason != "timeout" || logged.Upstream != silent.LocalAddr().String() {
+	if s.Stats.UpstreamTimeout != 1 || s.Stats.UpstreamServFail != 0 || s.Stats.Replied != 1 ||
+		s.Stats.Forwarded != 1 || logged.RCode != "SERVFAIL" || logged.Reason != "timeout" || logged.Upstream != silent.LocalAddr().String() {
 		t.Fatalf("timeout %+v", s)
 	}
 	d.policy.current.DefaultAction = "deny"
@@ -136,8 +142,23 @@ func TestDNSForwarderFailureCounters(t *testing.T) {
 	})
 	d.handle(t.Context(), newDNSQuery("tcp"), query, func([]byte) error { written = true; return errors.New("closed") })
 	s = d.monitor.Snapshot()
-	if s.Stats.PolicyDenied != 1 || s.Stats.ReplyFailed != 1 || s.Stats.Replied != 0 || logged.Reason != "write_failed" {
+	if s.Stats.PolicyDenied != 1 || s.Stats.ReplyFailed != 1 || s.Stats.Replied != 1 || logged.Reason != "write_failed" {
 		t.Fatalf("write %+v", s)
+	}
+}
+
+func TestDNSInvalidQueryIsDropped(t *testing.T) {
+	query, response := dnsTestMessages(t)
+	d := newDNSForwarder("127.0.0.1", nil)
+	d.policy = newPolicyForTest()
+	for _, payload := range [][]byte{nil, query[:len(query)-2], response} {
+		d.handle(t.Context(), newDNSQuery("udp"), payload, func([]byte) error {
+			t.Fatal("invalid query received a reply")
+			return nil
+		})
+	}
+	if stats := d.monitor.Snapshot().Stats; stats.InvalidQuery != 3 || stats.Forwarded != 0 {
+		t.Fatalf("invalid requests: %+v", stats)
 	}
 }
 

@@ -6,7 +6,8 @@ import (
 	"net/netip"
 	"time"
 
-	"golang.org/x/net/dns/dnsmessage"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/dnsutil"
 )
 
 type dnsAddress struct {
@@ -14,82 +15,101 @@ type dnsAddress struct {
 	TTL uint32
 }
 
-func refusedDNS(query dnsmessage.Message) ([]byte, error) {
-	query.Header.Response = true
-	query.Header.RCode = dnsmessage.RCodeRefused
-	query.Answers, query.Authorities, query.Additionals = nil, nil, nil
-	return query.Pack()
+func (q *dnsQuery) errorResponse(code uint16) ([]byte, error) {
+	reply := dnsutil.SetReply(new(dns.Msg), q.request)
+	reply.Rcode = code
+	reply.Security = false // A local error carries only the original question, with no OPT record.
+	q.RCode = dnsutil.RcodeToString(code)
+	if err := reply.Pack(); err != nil {
+		return nil, err
+	}
+	return reply.Data, nil
 }
 
+func (q *dnsQuery) refused(reason string) ([]byte, error) {
+	q.fail("policy", reason)
+	return q.errorResponse(dns.RcodeRefused)
+}
+
+// +spec=`Validate the entire response before learning addresses, then return the original wire message including negative-cache records.`
+// +link=component://docs/network.md
 func (p *policyControl) exchange(ctx context.Context, q *dnsQuery, payload []byte, upstream func() ([]byte, error)) ([]byte, error) {
-	var query dnsmessage.Message
-	if err := query.Unpack(payload); err != nil {
+	query := &dns.Msg{Data: payload}
+	if err := query.Unpack(); err != nil {
 		q.fail("query", "invalid_query")
 		return nil, err
 	}
-	if query.Header.Response || len(query.Questions) != 1 {
+	// Unpack can represent a missing question type or class as zero.
+	if query.Response || len(query.Question) != 1 ||
+		query.Question[0].Header().Class == 0 || dns.RRToType(query.Question[0]) == 0 {
 		q.fail("query", "invalid_query")
 		return nil, fmt.Errorf("network: expected one DNS question")
 	}
-	q.question(query.Questions[0])
+	q.request = query
+	name, qtype := dnsutil.Question(query)
+	q.name = name
+	q.QType = dnsutil.TypeToString(qtype)
 	p.mu.Lock()
 	revision := p.revision
 	available := !p.closed && !p.uncertain
 	allowed := available && p.current.domainAction(q.name) == "allow"
 	p.mu.Unlock()
 	if !available {
-		return q.refused(query, "policy_unavailable")
+		return q.refused("policy_unavailable")
 	}
 	if !allowed {
-		return q.refused(query, "domain_denied")
+		return q.refused("domain_denied")
 	}
 	data, err := upstream()
 	if err != nil {
 		return nil, err
 	}
-	var answer dnsmessage.Message
-	if err := answer.Unpack(data); err != nil {
+	answer := dns.Msg{Data: data}
+	if err := answer.Unpack(); err != nil {
 		q.fail("response", "invalid_response")
 		return nil, err
 	}
-	if !answer.Header.Response || answer.Header.ID != query.Header.ID || len(answer.Questions) != 1 || answer.Questions[0] != query.Questions[0] {
+	if !answer.Response || answer.ID != query.ID || answer.Opcode != query.Opcode ||
+		len(answer.Question) != 1 || *answer.Question[0].Header() != *query.Question[0].Header() ||
+		dns.RRToType(answer.Question[0]) != qtype {
 		q.fail("response", "invalid_response")
 		return nil, fmt.Errorf("network: mismatched DNS response")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || p.uncertain {
-		return q.refused(query, "policy_unavailable")
+		return q.refused("policy_unavailable")
 	}
 	if p.revision != revision {
-		return q.refused(query, "policy_changed")
+		return q.refused("policy_changed")
 	}
+	// An allowed hostname may use an unlisted CDN alias. Only explicit rules deny it.
+	aliases := p.current
+	aliases.DefaultAction = "allow"
 	var addresses []dnsAddress
-	for _, record := range answer.Answers {
-		// Deny aliases too; an allowed hostname cannot redirect DNS to a denied one.
-		if cname, ok := record.Body.(*dnsmessage.CNAMEResource); ok && p.current.domainAction(cname.CNAME.String()) == "deny" {
-			// A default-deny policy may intentionally allow a name whose CDN alias is
-			// not listed. Only an explicit deny rule blocks its CNAME target.
-			explicit := p.current
-			explicit.DefaultAction = "allow"
-			if explicit.domainAction(cname.CNAME.String()) == "deny" {
-				return q.refused(query, "cname_denied")
-			}
-		}
+	for _, record := range answer.Answer {
 		var ip netip.Addr
-		switch body := record.Body.(type) {
-		case *dnsmessage.AResource:
-			ip = netip.AddrFrom4(body.A)
-		case *dnsmessage.AAAAResource:
-			ip = netip.AddrFrom16(body.AAAA).Unmap()
-		}
-		if !ip.IsValid() {
+		switch body := record.(type) {
+		case *dns.CNAME:
+			if aliases.domainAction(body.Target) == "deny" {
+				return q.refused("cname_denied")
+			}
+			continue
+		case *dns.A:
+			ip = body.Addr
+		case *dns.AAAA:
+			ip = body.Addr.Unmap()
+		default:
 			continue
 		}
-		if p.current.deniesIP(ip) {
-			return q.refused(query, "ip_denied")
+		if !ip.IsValid() {
+			q.fail("response", "invalid_response")
+			return nil, fmt.Errorf("network: empty DNS address record")
 		}
-		ttl := min(record.Header.TTL, 300)
+		if p.current.deniesIP(ip) {
+			return q.refused("ip_denied")
+		}
+		ttl := min(record.Header().TTL, 300)
 		if ttl == 0 {
 			ttl = 1
 		}
@@ -123,6 +143,6 @@ func (p *policyControl) exchange(ctx context.Context, q *dnsQuery, payload []byt
 		}
 		p.learned = learned
 	}
-	q.response(answer.RCode)
+	q.response(answer.Rcode)
 	return data, nil
 }

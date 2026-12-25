@@ -3,6 +3,7 @@ module github.com/qiankunli/hostel
 go 1.26
 
 require (
+	codeberg.org/miekg/dns v0.6.97
 	github.com/aws/aws-sdk-go-v2/config v1.32.27
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.26
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.2.3
