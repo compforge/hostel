@@ -1,6 +1,7 @@
 package network
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -11,9 +12,69 @@ import (
 	"time"
 
 	"github.com/qiankunli/hostel/protocol"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
+// +case:id=dns_soa_mailbox,desc=`AAAA has a CNAME and an SOA mailbox with a literal dot inside a label`,expect=`UDP and TCP preserve the negative answer byte for byte without authorizing new addresses`
 func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
+	name := dnsmessage.MustNewName("api.example.com.")
+	msg := dnsmessage.Message{
+		Header:    dnsmessage.Header{ID: 42, RecursionDesired: true},
+		Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET}},
+	}
+	query, err := msg.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg.Response = true
+	msg.Answers = []dnsmessage.Resource{{
+		Header: dnsmessage.ResourceHeader{Name: name, Class: dnsmessage.ClassINET, TTL: 30},
+		Body:   &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("cdn.example.com.")},
+	}}
+	msg.Authorities = []dnsmessage.Resource{{
+		Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("example.com."), Class: dnsmessage.ClassINET, TTL: 60},
+		Body:   &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("ns.example.com."), MBox: dnsmessage.MustNewName("dns-team.example.com."), MinTTL: 60},
+	}}
+	wire, err := msg.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the label length and compression offsets intact.
+	response := bytes.Replace(wire, []byte("dns-team"), []byte("dns.team"), 1)
+	if bytes.Equal(wire, response) {
+		t.Fatal("missing SOA mailbox label")
+	}
+	t.Run("nodata", func(t *testing.T) {
+		testDNSForwarding(t, query, response, dnsmessage.RCodeSuccess)
+	})
+	t.Run("truncated authority", func(t *testing.T) {
+		testDNSForwarding(t, query, response[:len(response)-1], dnsmessage.RCodeServerFailure)
+	})
+	t.Run("mismatched ID", func(t *testing.T) {
+		query, response := dnsTestMessages(t)
+		response[0] ^= 1
+		testDNSForwarding(t, query, response, dnsmessage.RCodeServerFailure)
+	})
+}
+
+func checkDNSFailureReply(t *testing.T, query, reply []byte, code dnsmessage.RCode) {
+	t.Helper()
+	var request, response dnsmessage.Message
+	if err := request.Unpack(query); err != nil {
+		t.Fatal(err)
+	}
+	if err := response.Unpack(reply); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Response || response.ID != request.ID || response.RCode != code ||
+		len(response.Questions) != 1 || response.Questions[0] != request.Questions[0] ||
+		len(response.Answers)+len(response.Authorities)+len(response.Additionals) != 0 {
+		t.Fatalf("unexpected DNS failure reply: %+v", response)
+	}
+}
+
+func testDNSForwarding(t *testing.T, query, response []byte, code dnsmessage.RCode) {
+	t.Helper()
 	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -30,9 +91,9 @@ func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
 	defer udp.Close()
 	go func() {
 		buf := make([]byte, 4096)
-		n, peer, e := udp.ReadFromUDP(buf)
+		_, peer, e := udp.ReadFromUDP(buf)
 		if e == nil {
-			_, _ = udp.WriteToUDP(buf[:n], peer)
+			_, _ = udp.WriteToUDP(response, peer)
 		}
 	}()
 	go func() {
@@ -47,11 +108,18 @@ func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
 		}
 		data := make([]byte, binary.BigEndian.Uint16(size[:]))
 		if _, e = io.ReadFull(c, data); e == nil {
-			_, _ = c.Write(append(size[:], data...))
+			binary.BigEndian.PutUint16(size[:], uint16(len(response)))
+			_, _ = c.Write(append(size[:], response...))
 		}
 	}()
 	d := newDNSForwarder("127.0.0.1", []string{tcp.Addr().String()})
 	d.address = "127.0.0.1:0"
+	d.policy = newPolicyForTest()
+	d.policy.current = Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "api.example.com"}}}
+	d.policy.learn = func(context.Context, []dnsAddress) error {
+		t.Error("unexpected DNS authorization")
+		return nil
+	}
 	if err := d.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +129,9 @@ func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
 			return
 		}
 		s := d.monitor.Snapshot()
+		if code == dnsmessage.RCodeServerFailure && (s.Stats.InvalidResponse != 2 || s.Stats.UpstreamServFail != 0) {
+			t.Fatalf("wrong failure attribution: %+v", s.Stats)
+		}
 		if s.Stats.Received != 2 || s.Stats.Forwarded != 2 || s.Stats.Replied != 2 || s.State != protocol.DNSReleased {
 			t.Fatalf("successful exchanges: %+v", s)
 		}
@@ -75,11 +146,15 @@ func TestDNSForwarderPreservesTCPAndUDPWireMessages(t *testing.T) {
 	}
 	for _, tc := range []struct{ protocol, address string }{{"udp", d.udp.LocalAddr().String()}, {"tcp", d.tcp.Addr().String()}} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		payload := []byte{12, 34, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-		got, err := dnsExchange(ctx, tc.protocol, tc.address, payload)
+		got, err := dnsExchange(ctx, tc.protocol, tc.address, query)
 		cancel()
-		if err != nil || string(got) != string(payload) {
-			t.Fatalf("%s got %v: %v", tc.protocol, got, err)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.protocol, err)
+		}
+		if code != dnsmessage.RCodeSuccess {
+			checkDNSFailureReply(t, query, got, code)
+		} else if !bytes.Equal(got, response) {
+			t.Fatalf("%s changed upstream response: %v", tc.protocol, got)
 		}
 	}
 }

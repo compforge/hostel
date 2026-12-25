@@ -1,6 +1,7 @@
 package network
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/netip"
@@ -97,6 +98,50 @@ func TestDNSPolicyPublishesOnlyAfterKernelCommit(t *testing.T) {
 		t.Fatalf("learn failure: %+v", q)
 	}
 }
+
+func TestDNSPolicyAnswerRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		qtype dnsmessage.Type
+		body  dnsmessage.ResourceBody
+		deny  string
+	}{
+		{"IPv4", dnsmessage.TypeA, &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}, "192.0.2.1"},
+		{"IPv6", dnsmessage.TypeAAAA, &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::1").As16()}, "2001:db8::1"},
+		{"alias", dnsmessage.TypeA, &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("cdn.example.com.")}, "cdn.example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := dnsmessage.MustNewName("api.example.com.")
+			msg := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: name, Type: tc.qtype, Class: dnsmessage.ClassINET}}}
+			query, err := msg.Pack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg.Response = true
+			msg.Answers = []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{Name: name, Class: dnsmessage.ClassINET, TTL: 30},
+				Body:   tc.body,
+			}}
+			response, err := msg.Pack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			upstream := func() ([]byte, error) { return response, nil }
+			policy := newPolicyForTest()
+			got, err := policy.exchange(t.Context(), newDNSQuery("udp"), query, upstream)
+			if err != nil || !bytes.Equal(got, response) {
+				t.Fatalf("allowed reply changed: %x, %v", got, err)
+			}
+			policy.current.Egress = []Rule{{Action: "deny", Target: tc.deny}}
+			got, err = policy.exchange(t.Context(), newDNSQuery("udp"), query, upstream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkDNSFailureReply(t, query, got, dnsmessage.RCodeRefused)
+		})
+	}
+}
+
 func TestPolicyChangeDiscardsInFlightDNS(t *testing.T) {
 	p := newPolicyForTest()
 	query, response := dnsTestMessages(t)

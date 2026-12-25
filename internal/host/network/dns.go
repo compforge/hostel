@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"codeberg.org/miekg/dns"
 	"github.com/qiankunli/hostel/protocol"
 )
 
@@ -204,6 +205,11 @@ func (d *dnsForwarder) handle(ctx context.Context, q *dnsQuery, payload []byte, 
 		response, err = d.policy.exchange(ctx, q, payload, upstream)
 	} else {
 		response, err = upstream()
+	}
+	// Only a validated single question can receive a local failure reply.
+	// Keep the upstream, response or learn failure for the monitor.
+	if err != nil && q.request != nil {
+		response, err = q.errorResponse(dns.RcodeServerFailure)
 	}
 	if err != nil {
 		d.monitor.record(q)
