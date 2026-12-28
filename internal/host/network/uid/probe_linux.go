@@ -16,8 +16,8 @@ import (
 	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
 
-// Probe validates the complete ruleset without changing routing or
-// sysctls. Actual installation also verifies netlink mutation permissions.
+// Probe validates the base UID filter without changing routing or
+// sysctls. Domain policies validate NAT when installed.
 func Probe(ctx context.Context, allocator *ports.Manager, store *allocation.Store) (Provider, carrier.Probe) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -27,17 +27,13 @@ func Probe(ctx context.Context, allocator *ports.Manager, store *allocation.Stor
 	var err error
 	b.nft, err = exec.LookPath("nft")
 	if err == nil {
-		probe.Stage = "dns"
-		b.upstreams, _, err = carrier.ReadResolvers()
-	}
-	if err == nil {
 		probe.Stage = "capabilities"
 		err = carrier.CheckCapabilities(false)
 	}
 	if err == nil {
 		probe.Stage, probe.Attempted = "uid_rules", true
 		name := "hu_probe_" + randx.Hex(6)
-		rules := egress.RenderUIDPolicy(name, 4294967294, uint32(os.Geteuid()), "127.0.0.1", 53535, egress.Policy{DefaultAction: "deny"})
+		rules := egress.RenderUIDPolicy(name, 4294967294, uint32(os.Geteuid()), egress.Policy{DefaultAction: "deny"}, egress.UIDDNSRules{})
 		_, err = carrier.Run(ctx, rules, b.nft, "--check", "-f", "-")
 		if err == nil {
 			// An empty, uniquely owned table exercises create/delete with no packet effect.

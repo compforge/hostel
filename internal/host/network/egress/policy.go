@@ -97,6 +97,29 @@ func targetPrefix(target string) (netip.Prefix, bool) {
 	p, err := netip.ParsePrefix(target)
 	return p, err == nil
 }
+
+// RequiresDNSPolicy reports whether a domain rule can change the default decision.
+// A normalized domain rule matching the default cannot change a decision
+// by itself. Keep all rules for deny precedence once filtering is needed.
+func (p Policy) RequiresDNSPolicy() bool {
+	for _, rule := range p.Egress {
+		if _, ip := targetPrefix(rule.Target); !ip && rule.Action != p.DefaultAction {
+			return true
+		}
+	}
+	return false
+}
+
+// HasIPv4Allow reports whether an IPv4 address or network is explicitly allowed.
+func (p Policy) HasIPv4Allow() bool {
+	for _, rule := range p.Egress {
+		if prefix, ok := targetPrefix(rule.Target); ok && prefix.Addr().Is4() && rule.Action == "allow" {
+			return true
+		}
+	}
+	return false
+}
+
 func (p Policy) domainAction(name string) string {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	action := p.DefaultAction

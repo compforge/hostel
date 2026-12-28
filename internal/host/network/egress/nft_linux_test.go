@@ -3,6 +3,7 @@
 package egress
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,12 @@ func TestPolicyRulesDenyBeforeAllow(t *testing.T) {
 }
 
 func TestUIDRulesScopeDNSAndDoNotBypassPolicy(t *testing.T) {
-	rules := RenderUIDPolicy("owned", 200001, 0, "127.0.0.1", 40531, Policy{DefaultAction: "deny", Egress: []Rule{{Action: "allow", Target: "10.0.0.0/8"}, {Action: "deny", Target: "10.1.0.0/16"}}})
+	p := Policy{DefaultAction: "deny", Egress: []Rule{
+		{Action: "allow", Target: "10.0.0.0/8"},
+		{Action: "deny", Target: "10.1.0.0/16"},
+		{Action: "allow", Target: "*.test"},
+	}}
+	rules := RenderUIDPolicy("owned", 200001, 0, p, UIDDNSRules{Redirect: netip.MustParseAddrPort("127.0.0.1:40531")})
 	for _, want := range []string{"meta skuid 200001 jump workload", "meta skuid 200001 udp dport 53 dnat to 127.0.0.1:40531", "meta skuid != 200001 meta skuid != 0 drop", "meta nfproto ipv6 drop"} {
 		if !strings.Contains(rules, want) {
 			t.Fatalf("missing %q in %s", want, rules)

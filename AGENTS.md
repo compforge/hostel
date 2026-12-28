@@ -34,6 +34,8 @@ daemon 组装 Web Server、Bed Manager、Amenity Manager，Bed Manager 组合各
 以下名词全仓（代码 / 注释 / 文档）统一使用，避免同物多名、一名多物：
 
 - **Subsystem（子系统）**：领域实现、资源生命周期与状态的 owner；一项 BedSpec 需求可跨子系统协作，Bed Manager 负责组合、顺序及 Ready。共享接口见 `internal/bed/subsystem.go`，共同约束见下文[所有权与子系统契约](#所有权与子系统契约)。
+- **Capability（能力项）**：Subsystem 对工作负载提供的某一项功能或保证，可以单独说明其目标、实际结果与缺口。例如 Network 的网络空间隔离、出站策略执行和 DNS 解析。
+- **Tool（工具）**：Subsystem 为落实能力项而选择、组合的实现机制，可以是外部程序、内核机制或身份技术。Tool 的使用前提称为 Requirements，例如特定的 Linux Capabilities。见[子系统的决策主线](#子系统的决策主线)。
 - **bed**：隔离执行单元，对外即一个 sandbox（独立文件空间 + 执行环境，状态跨命令保持）。
 - **bed name**：调用方给定的不透明路由标识，支持中文；HTTP 请求的 bed/id 参数及 `BED_ID` 都表达 Name；管理响应同时返回 `name` 与本地生命周期 `id`，必须显式选择 Bed。Hostel 不解释其上层业务语义。
 - **bed id**：Hostel 生成的本地身份；本地数据保留期间跨重启恢复，Forget 后同名创建换 ID。领域资源以 ID 归属，远端快照以 Name/快照引用定位。
@@ -171,6 +173,28 @@ internal/
 
 ## 所有权与子系统契约
 
+### 子系统的决策主线
+
+**BedSpec 与宿主事实 → Subsystem 判断各项 Capability 的可行范围 → 按需选择并验证 Tool 组合 → Status 报告实际结果与缺口。**
+
+理解、设计或排查一个工作负载时，先按职责找到相关 Subsystem。**换一种实现后，调用方仍然关心哪些结果？**
+按这些结果划分能力项，再逐项回答以下四个问题。
+
+1. **需要什么？** 从 BedSpec 的显式声明和工作负载的隐含需求出发，区分必须兑现的契约与可以尽力提供的保证。BedSpec 表达需求，具体实现由所属领域选择。
+2. **当前能提供什么？** 结合 OS/kernel、Node 配置、Carrier 权限、运行探测和其他子系统已落实的结果，判断可行范围，说明限制来自哪里。
+3. **怎样落实？** 在配置允许的范围内选择、组合所需的 Tool，验证实现前提（Requirements）和实际执行效果。单个工具探测成功不能证明整个组合可用。
+4. **实际提供了什么？** 分清实例支持、选用的机制和当前 Bed 已落实的结果。逐项说明保证及缺口，已选机制的执行失败按生命周期处理。
+
+**Capability 与 Tool 是多对多关系。** 一个 Tool 可以同时支撑多项能力，一项能力也可以有多种实现，或需要多个 Tool 协作。
+
+- Filesystem 的 `bwrap` 可同时保护私有数据、提供独立挂载视图。仅看私有数据保护这一项，也可以由 UID 文件权限或 Landlock 落实，各自的保护范围见[文件隔离](docs/isolation.md)。
+- Network 分别报告 `isolation`（网络空间是否独立）、`egress`（出站策略是否生效）和 `dns`（如何解析）。共享网络空间的 Bed 仍可通过独立 UID 与 nftables 协作执行出站策略。
+
+选中一个 Tool 后，仍要逐项验证它对当前 Bed 实际提供的保证。新增 Tool 时说明它支撑哪些能力、需要哪些前提、如何验证结果，避免把工具名直接变成 BedSpec 开关。
+
+这条主线描述决策依据。实例启动时可以先探测并选定机制，单 Bed 准备时再落实和验证。
+各领域保留类型化配置与状态，按需细分能力项。无需为此引入统一需求字典、通用满足度接口或固定执行阶段。
+
 ### 领域与 Host 机制
 
 依赖方向为入口 → 领域模型与流程 → 通用宿主机制。`internal/host` 提供 namespace、挂载、进程、
@@ -178,10 +202,8 @@ internal/
 策略和生命周期，决定是否允许降级，并发布实际状态。API handler 负责寻址、准入与协议转换，
 不能拼接内部路径或直接操作资源句柄；原生与 Execd adapter 直接复用领域能力，彼此不依赖。
 
-BedSpec 的显式需求与工作负载语义的隐式需求按领域分治；Subsystem 拥有类型化配置、机制、
-资源和状态，少量跨领域需求通过显式接口协作，不引入统一需求字典或通用满足度接口。
-机制选择依据 OS/kernel、Node 配置、Carrier/Kubernetes 权限与实际操作验证；单个工具探测
-成功不代表完整执行组合可运行。领域自行选择和回退，Hostel 不枚举跨领域候选组合。
+一项需求可跨领域协作。各 Subsystem 通过显式接口交换所需事实，自行选择机制和有限回退。
+Bed Manager 协调依赖顺序与 Ready，Hostel 不枚举跨领域候选组合。
 
 ### 生命周期与状态
 
@@ -293,7 +315,7 @@ Purge 显式销毁本地及远端数据；daemon 正常关闭保留本地数据�
   - Volume.managed.persistence 声明完整卷的持久化策略；Store 按卷名发布 Bed 级快照，详见 `docs/volumes.md`。
 - **amenity 通则**：共享设施按 Bed 分配应用状态，产物落对应 Bed 的默认 Pillow Workdir；设施状态、Bed 级凭据与 Bed 生命周期分别管理。北向使用 Bed 级动作或受限代理，不裸透传共享设施的管理协议。应用切分不等于文件、网络或资源完整隔离，当前机制与缺口见 `docs/amenity.md`。
 - **常驻 shell 的坑**：一个 Shell 只能有**一个** stdout reader（否则 run 间串输出——v1 踩过）；Run 之间串行；Shell 持有启动时的 Executor View，session run 的 cwd 必须经 `RunAt` 投影并作为独立控制步骤执行，禁止 Web 拼接 `cd` 或 Executor path；`exit` 会杀死 session，非零退出码用子 shell（`sh -c "exit N"`）。**锁纪律**：`runMu` 串行化 Run 且只有 Run 碰；`mu` 只护 `dead` 标志、纳秒级持有——曾因单锁设计让「shell 死亡+未断开客户端」死锁整个 daemon（含 healthz），别往 `mu` 里加阻塞代码（见 shell.go LOCKING 注释）。
-- **配置在启动入口收敛**：显式 Options > CLI > env > 默认值，子系统只读确定的 Config；指针区分未指定与显式零值。按 Subsystem → Tool → Requirements 组织选择与诊断，Tool 使用 auto/off/required，Linux Capabilities 属于实现前提。内部配置不自动扩展成公开参数，见 `docs/isolation.md`。
+- **配置在启动入口收敛**：显式 Options > CLI > env > 默认值，子系统只读确定的 Config；指针区分未指定与显式零值。按[子系统的决策主线](#子系统的决策主线)选择实现。Tool Policy（auto/off/required）约束工具选择，Requirements 描述工具的环境前提，包括 Linux Capabilities。内部配置不自动扩展成公开参数，见 `docs/isolation.md`。
 - **E2E owner 边界**：Hostel 的单机 suite 直接验证真实 daemon/image 的 bed runtime、隔离与 carrier userland；上层控制面只保留 placement、跨 carrier 持久化和 lifecycle 编排，不在 K8s E2E 重复证明 Hostel 内部契约。运行说明见 `tests/e2e/README.md`。
 - Go 项目常规：改完 `go build ./...` + `go test ./...` + `go vet ./...` 三件套过再提交（见 `Makefile`）。仓库在 `github.com/qiankunli/hostel`，保护分支 main 走 PR。
 - 根目录 `VERSION` 是二进制和镜像的唯一版本源；改变运行时行为时递增版本号，默认递增 patch。仅修改测试用例、测试 fixture、测试报告或文档时不递增。

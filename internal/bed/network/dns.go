@@ -35,7 +35,12 @@ func (m *Manager) BedStatus(b *bed.Bed, snapshot bed.NetworkStatus) protocol.Net
 		dns.State = protocol.DNSUnmanaged
 	case protocol.EgressReleased:
 		dns.State = protocol.DNSReleased
-	case protocol.EgressUnknown, protocol.EgressEnforced:
+	case protocol.EgressEnforced:
+		dns.State = protocol.DNSUnknown
+		if a != nil && status.Egress.Backend == "uid_nft" && status.Isolation.Level == string(Shared) {
+			dns.Mode, dns.State = "inherited", protocol.DNSUnmanaged
+		}
+	case protocol.EgressUnknown:
 		dns.State = protocol.DNSUnknown
 	default:
 		return status
@@ -53,6 +58,15 @@ func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
 	} else if p, ok := a.policy.(dns.Provider); ok {
 		monitor = p.DNSMonitor()
 	}
+	// Prepare, policy changes and release are serialized by the allocation.
+	if a.dns == monitor && !a.dnsStarted.IsZero() {
+		return
+	}
+	a.logDNSSummary(b)
+	m.hookMu.Lock()
+	a.dns = monitor
+	a.dnsStarted = time.Now()
+	m.hookMu.Unlock()
 	if monitor == nil {
 		log.Printf("network.dns.unmanaged bed=%s id=%s isolation=%s backend=%s reason=no_forwarder", name, id, state.Network.Isolation.Level, backend)
 		return
@@ -60,10 +74,6 @@ func (m *Manager) observeDNS(b *bed.Bed, a *bedAllocation) {
 	monitor.SetFailureLogger(func(f dns.Failure, qname string) {
 		logDNSFailure(name, id, backend, f, qname)
 	})
-	m.hookMu.Lock()
-	a.dns = monitor
-	a.dnsStarted = time.Now()
-	m.hookMu.Unlock()
 	s := monitor.Settings()
 	log.Printf("network.dns.ready bed=%s id=%s isolation=%s backend=%s uid=%d mode=%s listen=%s upstreams=%v protocols=udp,tcp concurrency_limit=%d timeout_ms=%d", name, id, state.Network.Isolation.Level, backend, state.Privilege.UID, monitor.Snapshot().Mode, s.Listen, s.Upstreams, s.ConcurrencyLimit, s.TimeoutMS)
 }
