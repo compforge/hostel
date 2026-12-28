@@ -178,6 +178,9 @@ func TestSharedNetworkEnforcesPolicyWithAllocatedUID(t *testing.T) {
 	if backend.uid != 200001 || s.Isolation.Level != "shared" || s.Egress.Backend != "uid_nft" || s.Egress.State != "enforced" || s.Egress.Effective.DefaultAction != "deny" {
 		t.Fatalf("UID=%d status=%+v", backend.uid, s)
 	}
+	if dns := m.BedStatus(b, s).DNS; dns == nil || dns.Mode != "inherited" || dns.State != protocol.DNSUnmanaged {
+		t.Fatalf("expected inherited DNS: %+v", dns)
+	}
 	result, err := m.UpdatePolicy(t.Context(), b, PolicyMutation{Merge: []Rule{{Action: "allow", Target: "example.com"}}})
 	if err != nil || result.State != protocol.EgressEnforced || result.Scope != "bed_processes" || result.Backend != "uid_nft" {
 		t.Fatalf("%+v %v", result, err)

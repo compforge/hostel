@@ -303,7 +303,7 @@ forwarding 关闭时仍不能兑现预期的外部连通。当前 backend 因此
 
 UID backend 将 Bed 的 socket 视为 Carrier netns 内的本地出站流量，不依赖 IP forwarding。
 其成立条件和规则边界见[共享网络下的 UID 策略](#共享网络下的-uid-策略)：需要实际独立 UID、
-`CAP_NET_ADMIN`、nft UID 匹配和 IPv4 OUTPUT NAT 等能力；共享网络仍不提供独立端口空间或完整 ingress 隔离。
+`CAP_NET_ADMIN`、nft UID 匹配，启用域名过滤时还需 IPv4 OUTPUT NAT；共享网络仍不提供独立端口空间或完整 ingress 隔离。
 
 诊断时同时读取网络空间与策略执行事实：`isolation.probe` 可保留 `forwarding` 缺口，网络报告
 `isolation.level=shared` / `isolation.room=dorm`；UID 规则成功安装后，Bed 报告
@@ -339,7 +339,8 @@ requested 是目标，effective 为 null，不推测外部 CNI/防火墙是否�
 域名和 `*.example.com` 通配域名。省略 defaultAction 时，空规则允许全部，有规则则默认拒绝。
 IP/CIDR 拒绝优先于允许；域名拒绝由 Bed DNS 执行，默认拒绝策略下，仅在 nft 成功安装解析结果
 后才返回 DNS 响应。放行地址使用 DNS TTL（最多 300 秒）到期，受每 Bed 4096 个地址上限约束。
-Bed 进程只能向本 Bed DNS gateway 的 53 端口查询；IP 规则控制实际连接，域名规则不解释
+私有网络始终通过本 Bed 的 DNS gateway 解析。共享网络按下表选择解析路径。
+IP 规则控制实际连接，域名规则不解释
 HTTPS、DoH 或已经由调用方掌握的 IP，不能作为 HTTP Host/SNI 校验或 MITM 的替代。
 
 [DNS 转发器](../internal/host/network/dns/) 通过 [ports.ListenPair](../internal/host/network/ports/pair.go) 绑定同端口的 TCP 和 UDP 监听器，待所有查询处理结束后释放端口预留。
@@ -371,12 +372,25 @@ Network 将网络空间与策略执行分别报告：`isolation.level=shared`、
 当前 CLI 不额外暴露这些工具配置；内部共享软件组不改变独立身份选择，也不参与 nft 的 UID 匹配。
 固定 UID/GID 和 extra GIDs 配置入口已移除；以 Privilege 实际报告的身份策略为准。
 
-此 backend 在 Carrier OUTPUT 路径按 `meta skuid` 分流，每个 allocation 独占 nft 表、
-DNS listener 与 DNS 地址集合。UDP/TCP 53 按 UID DNAT 到本 Bed 的 DNS listener，
-其他 Bed 不能直接访问该 listener。域名解析沿用现有默认动作、deny 优先、TTL 和容量限制。
-不依赖独立 netns、`ip_forward` 或 cgroup；需要当前 netns 的 `CAP_NET_ADMIN`、nft 的
-UID 过滤和 IPv4 OUTPUT NAT 能力。启动验证完整 nft 规则并执行空表创建/删除，实际
-DNS listener 和 Bed 规则在 Prepare 中创建；这些步骤失败会使该次 Bed 初始化失败。
+Network 启动时根据 Carrier 能力和工具配置确定网络空间，再选择与该空间匹配的出站机制。
+共享网络的 `uid_nft` 在 Carrier OUTPUT 路径按 `meta skuid` 分流，每个 allocation 独占 nft filter 表。
+启动只验证 UID 过滤和空表创建/删除，需要当前 netns 的 `CAP_NET_ADMIN` 和 nft，
+无需独立 netns、`ip_forward`、cgroup、上游 DNS 或 NAT。
+
+创建 Bed 和更新策略时，Network 根据**规范化后的完整策略**决定是否接管 DNS。
+只要有一条域名或通配域名规则的动作不同于默认动作，就启用域名过滤，执行时仍保留全部规则的拒绝优先级。
+
+| 共享网络的有效策略 | DNS 路径 | 连接控制 |
+|---|---|---|
+| 无需域名过滤，默认允许 | 继承 Carrier 解析配置，不重定向或单独拦截 53 | IP/CIDR 拒绝照常生效，包括对解析器地址的拒绝 |
+| 无需域名过滤，默认拒绝，有 IPv4 允许规则 | 仅为安装策略时 `/etc/resolv.conf` 中的 IPv4 nameserver 放行 UDP/TCP 53，显式 IP/CIDR 拒绝优先 | 其他目的地的 53 端口仍被拦截。解析结果不会自动获得连接权限 |
+| 无需域名过滤，默认拒绝，无 IPv4 允许规则 | 无 DNS 例外 | 拒绝全部 IPv4 出站 |
+| 需要域名过滤 | 为该 Bed 创建 UDP/TCP 转发器，按 UID 将 IPv4 53 端口请求 DNAT 到该转发器，禁止其他工作 UID 直连 | 默认拒绝时按 TTL 学习获准地址。默认允许时无需 DNS 地址集合 |
+
+纯 IP 策略在缺少可用解析器时仍执行，不添加 DNS 例外。域名过滤需要解析器、监听端口和 IPv4 OUTPUT NAT。
+创建时缺少这些条件会使 Bed 初始化失败。运行期增加域名过滤时先准备监听器，再提交规则。
+移除时在同一个 nft 事务中删除 DNAT、替换过滤规则并撤销旧地址集合，确认成功后才释放监听器。
+明确拒绝保留原策略，提交结果未知时保留可能仍在使用的监听器并暂停授权，直到重新安装成功或释放。
 
 共享 loopback 不再隐式全放行，访问本地服务同样受 egress 规则约束；允许连接的回复流量
 仍可返回。规则逐包执行，更新会撤销既有连接的出站权限，并原子清空旧 DNS 放行集合。
@@ -394,7 +408,7 @@ Network 在进程启动前取得身份并安装规则，Bed Manager 在停止进
 `GET /v1/status` 提供实例状态，`GET /v1/beds` 提供调度清单，二者都不包含逐 Bed DNS 统计。
 读取详情只访问内存快照，不发起查询或更新策略。
 
-- `mode` 的 `uid_redirect` 代表共享网络的 UID 重定向，`gateway` 代表私有网络的网关。没有绑定转发器时为 `none`。
+- `mode` 的 `uid_redirect` 代表共享网络的 UID 重定向，`gateway` 代表私有网络的网关。共享网络启用 UID 过滤并沿用 Carrier 解析配置时为 `inherited`，对应 `state=unmanaged`。这只描述解析路径，能否发出查询取决于有效出站策略。其他无转发器情形为 `none`。
 - `state` 的 `listening` 只表示本地 TCP 和 UDP 转发器已监听，不能据此判断上游是否可达。
   准备中为 `pending`，未托管为 `unmanaged`，无法确认或任一监听循环意外退出为 `unknown`，释放完成为 `released`。
   尚无网络状态时省略 `dns`。

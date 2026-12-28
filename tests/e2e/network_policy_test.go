@@ -89,7 +89,11 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 		if policy.Effective.DefaultAction != action || policy.Requested.DefaultAction != action {
 			t.Fatalf("initial policy for %s: %+v", name, policy)
 		}
-		if n.DNS == nil || n.DNS.State != protocol.DNSListening || (shared && n.DNS.Mode != "uid_redirect") || (!shared && n.DNS.Mode != "gateway") {
+		mode, state := "gateway", protocol.DNSListening
+		if shared {
+			mode, state = "inherited", protocol.DNSUnmanaged
+		}
+		if n.DNS == nil || n.DNS.State != state || n.DNS.Mode != mode {
 			t.Fatalf("missing DNS allocation: %+v", n.DNS)
 		}
 		if shared && (n.Isolation.Room != protocol.Dorm || n.Isolation.Diagnostic == nil || n.Isolation.Diagnostic.Stage != "forwarding") {
@@ -119,6 +123,8 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 			}
 		}
 	}
+	const path = "/v1/beds/policy-a/network/policy"
+	policyRequest(t, c, "PATCH", path, []map[string]string{{"action": "allow", "target": "allowed.test"}}, http.StatusOK)
 	// The same denial must be visible through the public Bed API on both backends.
 	assertNetworkProbe(t, c, "policy-a", "", "blocked.test.", "dns-denied")
 	var denied protocol.BedDetail
@@ -128,7 +134,7 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 	}
 	must2xx(t, "DNS observation", detailResponse)
 	dns := denied.Status.Subsystems.Network.DNS
-	if dns == nil || dns.Stats.PolicyDenied == 0 || dns.Stats.Replied == 0 || dns.State != protocol.DNSListening {
+	if dns == nil || dns.Stats.PolicyDenied == 0 || dns.Stats.Replied == 0 || dns.State != protocol.DNSListening || (shared && dns.Mode != "uid_redirect") {
 		t.Fatalf("expected DNS policy refusal: %+v", dns)
 	}
 	// The polling endpoints must not inherit per-Bed counters from Bed detail.
@@ -140,6 +146,18 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 		must2xx(t, path, response)
 		if bytes.Contains(response.Body, []byte(`"policy_denied"`)) {
 			t.Fatalf("%s leaked per-Bed DNS counters", path)
+		}
+	}
+	policyRequest(t, c, "PUT", path, deny, http.StatusOK)
+	if shared {
+		var restored protocol.BedDetail
+		response, err := c.json(t.Context(), http.MethodGet, "/v1/beds/policy-a", "", nil, &restored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		must2xx(t, "DNS after policy replacement", response)
+		if dns := restored.Status.Subsystems.Network.DNS; dns == nil || dns.Mode != "inherited" || dns.State != protocol.DNSUnmanaged || dns.Stats.Received != 0 {
+			t.Fatalf("stale DNS monitor: %+v", dns)
 		}
 	}
 	ip := netip.MustParseAddr("127.0.0.1")
@@ -162,7 +180,6 @@ func testNetworkPolicyTraffic(t *testing.T, options targetOptions, shared bool) 
 	// after the control Bed proves the fixture and the carrier path are healthy.
 	assertPolicyConnection(t, c, "policy-b", "", address, true)
 	assertPolicyConnection(t, c, "policy-a", "", address, false)
-	path := "/v1/beds/policy-a/network/policy"
 	status := policyRequest(t, c, "GET", path, nil, http.StatusOK)
 	if status.State != protocol.EgressEnforced || status.Scope != "bed_processes" || status.Effective.DefaultAction != "deny" {
 		t.Fatalf("initial policy: %+v", status)

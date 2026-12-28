@@ -124,7 +124,9 @@ func (m *Manager) Prepare(ctx context.Context, b *bed.Bed) (err error) {
 		s.Egress.State = protocol.EgressEnforced
 		s.Egress.Effective = ToModel(Policy{DefaultAction: "allow"})
 	})
-	m.observeDNS(b, a)
+	if a.policy == nil || b.Spec().NetworkPolicy == nil {
+		m.observeDNS(b, a)
+	}
 	if b.Spec().NetworkPolicy != nil {
 		_, err = m.updatePolicy(ctx, b, a, PolicyMutation{Replace: &desired})
 	}
@@ -262,6 +264,7 @@ func (m *Manager) updatePolicy(ctx context.Context, b *bed.Bed, a *bedAllocation
 	change := PolicyMutation{Replace: &desired}
 	if a.policy != nil {
 		_, err = a.policy.Update(ctx, change)
+		m.observeDNS(b, a)
 	} else {
 		_, err = m.NetworkPolicy(ctx, b.ID.String(), change)
 	}

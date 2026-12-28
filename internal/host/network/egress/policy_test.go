@@ -72,3 +72,31 @@ func TestUncertainCommitCannotBeReadAsEnforced(t *testing.T) {
 		t.Fatalf("repair: %+v %v", status, err)
 	}
 }
+
+func TestRequiresDNSPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy Policy
+		want   bool
+	}{
+		{"allow all", Policy{}, false},
+		{"deny all", Policy{DefaultAction: "deny"}, false},
+		{"IP deny", Policy{DefaultAction: "allow", Egress: []Rule{{"deny", "192.0.2.0/24"}}}, false},
+		{"IP allow", Policy{Egress: []Rule{{"allow", "192.0.2.10"}}}, false},
+		{"redundant allow", Policy{DefaultAction: "allow", Egress: []Rule{{"allow", "api.test"}}}, false},
+		{"redundant deny", Policy{DefaultAction: "deny", Egress: []Rule{{"deny", "*.test"}}}, false},
+		{"implicit deny", Policy{Egress: []Rule{{"allow", "api.test"}}}, true},
+		{"wildcard deny", Policy{DefaultAction: "allow", Egress: []Rule{{"deny", "*.test"}}}, true},
+		{"mixed", Policy{DefaultAction: "deny", Egress: []Rule{{"allow", "*.test"}, {"deny", "api.test"}, {"allow", "192.0.2.10"}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NormalizePolicy(tc.policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.RequiresDNSPolicy(); got != tc.want {
+				t.Fatalf("RequiresDNSPolicy = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

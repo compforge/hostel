@@ -207,7 +207,7 @@ func (m *Manager) describe(report hostnetwork.Status) Status {
 	if dedicated {
 		uidReason = uidProbe.Error
 	}
-	s.Tools["uid_nft"] = tool.Describe(uidPolicy, tool.Requirements{Capabilities: []string{"CAP_NET_ADMIN"}, Tools: []string{"nft"}, Conditions: []string{"Linux", "dedicated workload UID", "DNS resolvers", "socket UID filter and DNS NAT"}}, uidProbe.Stage != "", uidAvailable, uidSelected, uidReason)
+	s.Tools["uid_nft"] = tool.Describe(uidPolicy, tool.Requirements{Capabilities: []string{"CAP_NET_ADMIN"}, Tools: []string{"nft"}, Conditions: []string{"Linux", "dedicated workload UID", "socket UID filter"}}, uidProbe.Stage != "", uidAvailable, uidSelected, uidReason)
 	if uidSelected {
 		s.Egress.Backend = "uid_nft"
 	}

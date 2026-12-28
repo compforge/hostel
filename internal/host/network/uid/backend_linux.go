@@ -11,7 +11,6 @@ import (
 
 	"github.com/qiankunli/go-stdx/randx"
 	"github.com/qiankunli/hostel/internal/host/network/allocation"
-	"github.com/qiankunli/hostel/internal/host/network/dns"
 	"github.com/qiankunli/hostel/internal/host/network/egress"
 	"github.com/qiankunli/hostel/internal/host/network/ports"
 )
@@ -48,14 +47,7 @@ func (b *backend) Acquire(ctx context.Context, key string, uid uint32) (Lease, e
 	}
 	initial := egress.Policy{DefaultAction: "allow"}
 	e.policy = egress.NewController(initial, e.apply, e.learn)
-	e.dns = dns.NewForwarder(dns.Config{
-		Listen: "127.0.0.1:0", Mode: "uid_redirect", Upstreams: b.upstreams,
-		Ports: b.ports, Owner: e.name + "/dns",
-	}, e.policy)
 	b.leases[uid] = e // Own partial allocation before any mutation.
-	if err := e.dns.Start(); err != nil {
-		return e, err
-	}
 	// Include the table in cleanup even if nft's reply is lost after commit.
 	e.table = true
 	if err := e.apply(ctx, initial); err != nil {
